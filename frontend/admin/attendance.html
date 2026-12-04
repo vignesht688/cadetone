@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Attendance — Admin | NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="../css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./dashboard.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC — Admin
+      </a>
+      <div class="navbar-nav me-auto">
+        <a class="nav-link" href="./dashboard.html">Dashboard</a>
+        <a class="nav-link" href="./cadets.html">Cadets</a>
+        <a class="nav-link" href="./events.html">Events</a>
+        <a class="nav-link active" href="./attendance.html">Attendance</a>
+        <a class="nav-link" href="./od-generator.html">OD Form</a>
+        <a class="nav-link" href="./report-generator.html">Reports</a>
+        <a class="nav-link d-none" id="superAdminNavItem" href="../super-admin/dashboard.html">Super Admin</a>
+      </div>
+      <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="card border-0 shadow-sm p-3 mb-4">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-6">
+          <label class="form-label small fw-semibold" for="sessionSelect">Select Event / Session</label>
+          <select id="sessionSelect" class="form-select form-select-sm"></select>
+        </div>
+        <div class="col-md-3">
+          <div class="small text-muted">Session Status</div>
+          <div class="fw-semibold" id="sessionStatusLabel">—</div>
+        </div>
+        <div class="col-md-3 text-md-end">
+          <button type="button" id="refreshBtn" class="btn btn-outline-secondary btn-sm">Refresh Session</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-4 mb-4">
+      <div class="col-lg-5">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-body">
+            <h1 class="h6 fw-bold mb-2">
+              <i class="fa-solid fa-camera me-2 text-primary"></i>Face Verification (Laptop / Mobile Camera)
+            </h1>
+            <video id="cameraVideo" autoplay playsinline muted class="w-100 rounded bg-dark mb-2" style="max-height: 220px; object-fit: cover;"></video>
+            <div class="d-flex flex-wrap gap-2 mb-2">
+              <select id="cameraFacing" class="form-select form-select-sm" style="max-width: 150px;">
+                <option value="user">Front / Laptop</option>
+                <option value="environment">Back (Mobile)</option>
+              </select>
+              <button type="button" id="startCamBtn" class="btn btn-outline-primary btn-sm">Start Camera</button>
+              <button type="button" id="stopCamBtn" class="btn btn-outline-secondary btn-sm">Stop</button>
+              <button type="button" id="scanSignInBtn" class="btn btn-success btn-sm" disabled>
+                <i class="fa-solid fa-right-to-bracket me-1"></i>Scan Sign-In
+              </button>
+              <button type="button" id="scanSignOutBtn" class="btn btn-warning btn-sm" disabled>
+                <i class="fa-solid fa-right-from-bracket me-1"></i>Scan Sign-Out
+              </button>
+            </div>
+            <p class="small text-muted mb-2" id="faceVerifyFeedback">
+              Start the camera to verify enrolled cadets, or use manual verification on the right.
+            </p>
+            <div id="matchResultBox" class="p-2 rounded border bg-light d-none small"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-7 d-flex flex-column gap-3">
+        <div class="card border-0 shadow-sm">
+          <div class="card-body">
+            <h2 class="h6 fw-bold mb-3">
+              <i class="fa-solid fa-user-check me-2 text-success"></i>Manual Verification &amp; Admin Confirmation
+            </h2>
+            <div class="row g-2 mb-3">
+              <div class="col-md-8">
+                <label class="form-label small" for="cadetSelect">Approved Cadet</label>
+                <select id="cadetSelect" class="form-select form-select-sm"></select>
+              </div>
+              <div class="col-md-4 d-flex align-items-end gap-2">
+                <button type="button" id="signInBtn" class="btn btn-success btn-sm w-100">Sign In</button>
+                <button type="button" id="signOutBtn" class="btn btn-warning btn-sm w-100">Sign Out</button>
+              </div>
+            </div>
+
+            <div class="row g-2 text-center border-top pt-3">
+              <div class="col-3">
+                <div class="small text-muted">Eligible</div>
+                <div class="h5 fw-bold mb-0" id="sumEligible">0</div>
+              </div>
+              <div class="col-3">
+                <div class="small text-muted">Signed In</div>
+                <div class="h5 fw-bold text-success mb-0" id="sumIn">0</div>
+              </div>
+              <div class="col-3">
+                <div class="small text-muted">Signed Out</div>
+                <div class="h5 fw-bold text-primary mb-0" id="sumOut">0</div>
+              </div>
+              <div class="col-3">
+                <div class="small text-muted">Missing Out</div>
+                <div class="h5 fw-bold text-danger mb-0" id="sumMissing">0</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm flex-grow-1">
+          <div class="card-header bg-white fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span>Session Attendance Register</span>
+            <button type="button" id="oneClickOdBtn" class="btn btn-primary btn-sm">
+              <i class="fa-solid fa-file-word me-1"></i>One-Click Generate OD (.docx)
+            </button>
+          </div>
+          <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+            <table class="table table-hover align-middle mb-0 small">
+              <thead class="table-light">
+                <tr>
+                  <th>Register No</th>
+                  <th>Name</th>
+                  <th>Department</th>
+                  <th>Sign-In</th>
+                  <th>Sign-Out</th>
+                  <th>Method</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="attendanceBody">
+                <tr><td colspan="7" class="text-center text-muted py-4">Select a session to view attendance.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/vendor/face-api/dist/face-api.js"></script>
+  <script src="../js/config.js"></script>
+  <script src="../js/auth-session.js"></script>
+  <script src="../js/face-helper.js"></script>
+  <script src="../js/admin-attendance.js"></script>
+</body>
+</html>

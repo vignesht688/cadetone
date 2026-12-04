@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cadet Dashboard — NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./index.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC — Cadet Portal
+      </a>
+      <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">
+        <i class="fa-solid fa-right-from-bracket me-1"></i>Logout
+      </button>
+    </div>
+  </nav>
+
+  <main class="container py-4 py-md-5">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="row g-4">
+      <div class="col-lg-7">
+        <div class="card shadow-sm border-0 h-100">
+          <div class="card-body p-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h1 class="h5 fw-bold mb-0">My Cadet Profile</h1>
+              <span id="approvalBadge" class="badge text-bg-secondary">Loading...</span>
+            </div>
+            <dl class="row mb-0">
+              <dt class="col-sm-4 text-muted">Full Name</dt>
+              <dd class="col-sm-8" id="cadetName">—</dd>
+
+              <dt class="col-sm-4 text-muted">Register Number</dt>
+              <dd class="col-sm-8 fw-semibold" id="cadetRegNo">—</dd>
+
+              <dt class="col-sm-4 text-muted">Department</dt>
+              <dd class="col-sm-8" id="cadetDept">—</dd>
+
+              <dt class="col-sm-4 text-muted">Shift / Year</dt>
+              <dd class="col-sm-8" id="cadetShiftYear">—</dd>
+
+              <dt class="col-sm-4 text-muted">Email</dt>
+              <dd class="col-sm-8" id="cadetEmail">—</dd>
+
+              <dt class="col-sm-4 text-muted">Account Status</dt>
+              <dd class="col-sm-8" id="cadetAccountStatus">—</dd>
+            </dl>
+            <p class="small text-muted mt-3 mb-0">
+              Need corrections to your academic details? Please contact an authorized NCC Admin.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-5">
+        <div class="card shadow-sm border-0 h-100">
+          <div class="card-body p-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h2 class="h5 fw-bold mb-0">Face Enrollment Status</h2>
+              <span id="faceBadge" class="badge text-bg-secondary">Checking...</span>
+            </div>
+            <p class="small text-muted mb-3" id="faceSummary">
+              Checking your consent and biometric enrollment status...
+            </p>
+            <a href="./face-register.html" id="enrollFaceLink" class="btn btn-outline-primary btn-sm disabled">
+              <i class="fa-solid fa-camera me-1"></i>Face Enrollment
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/auth-session.js"></script>
+  <script src="./js/cadet-dashboard.js"></script>
+</body>
+</html>

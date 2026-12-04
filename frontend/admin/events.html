@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Events &amp; Sessions — Admin | NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="../css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./dashboard.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC — Admin
+      </a>
+      <div class="navbar-nav me-auto">
+        <a class="nav-link" href="./dashboard.html">Dashboard</a>
+        <a class="nav-link" href="./cadets.html">Cadets</a>
+        <a class="nav-link active" href="./events.html">Events</a>
+        <a class="nav-link" href="./attendance.html">Attendance</a>
+        <a class="nav-link" href="./od-generator.html">OD Form</a>
+        <a class="nav-link" href="./report-generator.html">Reports</a>
+        <a class="nav-link d-none" id="superAdminNavItem" href="../super-admin/dashboard.html">Super Admin</a>
+      </div>
+      <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="row g-4">
+      <div class="col-lg-4">
+        <div class="card border-0 shadow-sm">
+          <div class="card-body p-4">
+            <h1 class="h5 fw-bold mb-3">Create NCC Event</h1>
+            <form id="createEventForm">
+              <div class="mb-2">
+                <label class="form-label small" for="eventName">Event Name</label>
+                <input type="text" id="eventName" class="form-control form-control-sm" required placeholder="e.g., Independence Day Parade" />
+              </div>
+              <div class="mb-2">
+                <label class="form-label small" for="eventLocation">Location</label>
+                <input type="text" id="eventLocation" class="form-control form-control-sm" required placeholder="e.g., College Ground" />
+              </div>
+              <div class="row g-2 mb-2">
+                <div class="col-6">
+                  <label class="form-label small" for="startDate">Start Date</label>
+                  <input type="date" id="startDate" class="form-control form-control-sm" required />
+                </div>
+                <div class="col-6">
+                  <label class="form-label small" for="endDate">End Date</label>
+                  <input type="date" id="endDate" class="form-control form-control-sm" required />
+                </div>
+              </div>
+              <div class="mb-2">
+                <label class="form-label small" for="defaultParticulars">Default Particulars</label>
+                <input type="text" id="defaultParticulars" class="form-control form-control-sm" value="NCC ACTIVITY" />
+              </div>
+              <div class="mb-3">
+                <label class="form-label small" for="defaultOnDuty">Default On-Duty Wording</label>
+                <input type="text" id="defaultOnDuty" class="form-control form-control-sm" placeholder="e.g., ON DUTY GRANTED FOR PARADE" />
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm w-100">
+                <i class="fa-solid fa-plus me-1"></i>Create Event
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-8">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h2 class="h5 fw-bold mb-0">Events &amp; Attendance Sessions</h2>
+          <button type="button" id="refreshBtn" class="btn btn-outline-secondary btn-sm">Refresh</button>
+        </div>
+        <div id="eventsList" class="vstack gap-3">
+          <div class="card border-0 shadow-sm p-4 text-center text-muted">Loading events...</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="../js/config.js"></script>
+  <script src="../js/auth-session.js"></script>
+  <script src="../js/admin-events.js"></script>
+</body>
+</html>

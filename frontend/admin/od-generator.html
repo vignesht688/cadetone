@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OD Form Generator — Admin | NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="../css/styles.css" />
+  <style>
+    .od-preview-paper {
+      font-family: "Times New Roman", Times, serif;
+      background: #fff;
+      border: 1px solid #dee2e6;
+      padding: 24px;
+    }
+    .od-preview-paper table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    .od-preview-paper th,
+    .od-preview-paper td {
+      border: 1px solid #333;
+      padding: 6px 8px;
+      vertical-align: middle;
+    }
+    .od-preview-paper th {
+      background-color: #f2f2f2;
+      text-align: center;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./dashboard.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC — Admin
+      </a>
+      <div class="navbar-nav me-auto">
+        <a class="nav-link" href="./dashboard.html">Dashboard</a>
+        <a class="nav-link" href="./cadets.html">Cadets</a>
+        <a class="nav-link" href="./events.html">Events</a>
+        <a class="nav-link" href="./attendance.html">Attendance</a>
+        <a class="nav-link active" href="./od-generator.html">OD Form</a>
+        <a class="nav-link" href="./report-generator.html">Reports</a>
+        <a class="nav-link d-none" id="superAdminNavItem" href="../super-admin/dashboard.html">Super Admin</a>
+      </div>
+      <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="row g-4">
+      <div class="col-lg-5">
+        <div class="card border-0 shadow-sm mb-4">
+          <div class="card-body p-4">
+            <h1 class="h5 fw-bold mb-3">
+              <i class="fa-solid fa-file-word me-2 text-primary"></i>Generate Combined OD Form
+            </h1>
+
+            <form id="odForm">
+              <div class="mb-2">
+                <label class="form-label small fw-semibold" for="eventSelect">Select Event</label>
+                <select id="eventSelect" class="form-select form-select-sm" required></select>
+              </div>
+
+              <div class="mb-2">
+                <label class="form-label small fw-semibold" for="sessionPick">Session (Completed Sign-In &amp; Sign-Out Only)</label>
+                <div class="input-group input-group-sm">
+                  <select id="sessionPick" class="form-select"></select>
+                  <button type="button" id="loadAttendeesBtn" class="btn btn-outline-primary">Sync Session</button>
+                </div>
+                <div class="form-text small" id="autoSyncNote">Only cadets who completed both sign-in and sign-out can be included.</div>
+              </div>
+
+              <div class="mb-2">
+                <label class="form-label small fw-semibold" for="particularsInput">Particulars</label>
+                <input type="text" id="particularsInput" class="form-control form-control-sm" value="NCC ACTIVITY" />
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label small fw-semibold" for="onDutyInput">On Duty Wording</label>
+                <textarea id="onDutyInput" class="form-control form-control-sm" rows="3" required placeholder="EXEMPTION FROM ALL ACADEMIC WORKS AND REGULAR CLASSES ON 4TH DECEMBER 2026"></textarea>
+              </div>
+
+              <div class="mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="form-label small fw-semibold mb-0">Eligible Cadets (Signed In &amp; Out)</label>
+                  <div>
+                    <button type="button" id="selectAllBtn" class="btn btn-link btn-sm p-0 me-2">Select All</button>
+                    <button type="button" id="clearAllBtn" class="btn btn-link btn-sm p-0 text-danger">Clear</button>
+                  </div>
+                </div>
+                <div id="cadetChecklist" class="border rounded p-2 bg-white" style="max-height: 220px; overflow-y: auto;"></div>
+              </div>
+
+              <button type="submit" id="generateBtn" class="btn btn-primary w-100">
+                <i class="fa-solid fa-file-word me-1"></i>One-Click Generate &amp; Download Word (.docx)
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-7">
+        <div class="card border-0 shadow-sm mb-4">
+          <div class="card-header bg-white fw-semibold">Live OD Form Preview</div>
+          <div class="card-body">
+            <div class="od-preview-paper" id="odPreview">
+              <div class="text-center fw-bold">SRI RAMAKRISHNA COLLEGE OF ARTS &amp; SCIENCE (AUTONOMOUS)</div>
+              <div class="text-center fw-bold">NATIONAL CADET CORPS</div>
+              <div class="text-center fw-bold text-decoration-underline mb-3">OD FORM</div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>S.No</th>
+                    <th>Reg No</th>
+                    <th>Name</th>
+                    <th>Department</th>
+                    <th>Shift</th>
+                    <th>Particulars</th>
+                    <th>On Duty</th>
+                  </tr>
+                </thead>
+                <tbody id="previewBody">
+                  <tr><td colspan="7" class="text-center text-muted py-3">Select cadets to preview the combined OD table.</td></tr>
+                </tbody>
+              </table>
+              <div class="d-flex justify-content-between mt-4 pt-2">
+                <span>NCC Officer</span>
+                <span>Principal</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm">
+          <div class="card-header bg-white fw-semibold">Generated OD Document History</div>
+          <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 small">
+              <thead class="table-light">
+                <tr>
+                  <th>Event</th>
+                  <th>Cadets</th>
+                  <th>Generated</th>
+                  <th>Downloads</th>
+                </tr>
+              </thead>
+              <tbody id="historyBody">
+                <tr><td colspan="4" class="text-center text-muted py-3">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="../js/config.js"></script>
+  <script src="../js/auth-session.js"></script>
+  <script src="../js/admin-od.js"></script>
+</body>
+</html>

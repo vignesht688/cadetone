@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cadet Registration — NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./index.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC Portal
+      </a>
+      <div class="ms-auto">
+        <a class="btn btn-outline-light btn-sm" href="./login.html">Login</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container py-4 py-md-5">
+    <div class="row justify-content-center">
+      <div class="col-lg-7 col-md-9">
+        <div class="card shadow-sm border-0">
+          <div class="card-body p-4 p-md-5">
+            <h1 class="h4 fw-bold mb-1">Cadet Registration</h1>
+            <p class="text-muted small mb-4">
+              Sri Ramakrishna College of Arts &amp; Science (Autonomous) — National Cadet Corps
+            </p>
+
+            <div id="alertBox" class="alert d-none" role="alert"></div>
+
+            <form id="registerForm" novalidate>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="fullName" class="form-label">Full Name</label>
+                  <input type="text" class="form-control" id="fullName" required minlength="2" maxlength="120" placeholder="e.g., Arjun Kumar" />
+                </div>
+
+                <div class="col-md-6">
+                  <label for="registerNumber" class="form-label">Register Number</label>
+                  <input type="text" class="form-control text-uppercase" id="registerNumber" required minlength="4" maxlength="30" placeholder="e.g., 24NCC001" />
+                </div>
+
+                <div class="col-md-6">
+                  <label for="department" class="form-label">Department</label>
+                  <input type="text" class="form-control" id="department" required minlength="2" maxlength="100" placeholder="e.g., B.Sc. Computer Science" />
+                </div>
+
+                <div class="col-md-3">
+                  <label for="shift" class="form-label">Shift</label>
+                  <select class="form-select" id="shift" required>
+                    <option value="">Select</option>
+                    <option value="I">Shift I</option>
+                    <option value="II">Shift II</option>
+                  </select>
+                </div>
+
+                <div class="col-md-3">
+                  <label for="year" class="form-label">Year</label>
+                  <select class="form-select" id="year" required>
+                    <option value="">Select</option>
+                    <option value="I">I Year</option>
+                    <option value="II">II Year</option>
+                    <option value="III">III Year</option>
+                  </select>
+                </div>
+
+                <div class="col-12">
+                  <label for="email" class="form-label">College / Personal Email</label>
+                  <input type="email" class="form-control" id="email" required placeholder="cadet@srcas.ac.in" />
+                </div>
+
+                <div class="col-md-6">
+                  <label for="password" class="form-label">Password</label>
+                  <input type="password" class="form-control" id="password" required minlength="8" placeholder="Minimum 8 characters" />
+                </div>
+
+                <div class="col-md-6">
+                  <label for="confirmPassword" class="form-label">Confirm Password</label>
+                  <input type="password" class="form-control" id="confirmPassword" required minlength="8" />
+                </div>
+              </div>
+
+              <div class="d-grid mt-4">
+                <button type="submit" id="submitBtn" class="btn btn-primary btn-lg">
+                  <i class="fa-solid fa-user-plus me-2"></i>Register Cadet Account
+                </button>
+              </div>
+            </form>
+
+            <div id="verificationPanel" class="mt-4 p-3 rounded bg-body-secondary d-none">
+              <h2 class="h6 fw-bold mb-2">
+                <i class="fa-solid fa-envelope-circle-check me-2 text-primary"></i>Email Verification Required
+              </h2>
+              <p class="small mb-2" id="verificationText">
+                Verify your email address before an admin can approve your account.
+              </p>
+              <div id="devVerifyWrap" class="d-none">
+                <button type="button" id="devVerifyBtn" class="btn btn-success btn-sm me-2">
+                  Verify Email Now (Localhost Dev)
+                </button>
+                <button type="button" id="resendBtn" class="btn btn-outline-secondary btn-sm">
+                  Resend Verification
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/register.js"></script>
+</body>
+</html>

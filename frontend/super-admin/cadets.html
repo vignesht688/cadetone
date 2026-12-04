@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cadets &amp; Approvals — Super Admin | NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="../css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./dashboard.html">
+        <i class="fa-solid fa-user-shield me-2"></i>SRCAS NCC — Super Admin
+      </a>
+      <div class="navbar-nav me-auto">
+        <a class="nav-link" href="./dashboard.html">Overview</a>
+        <a class="nav-link" href="./manage-admins.html">Manage Admins</a>
+        <a class="nav-link active" href="./cadets.html">Cadets &amp; Approvals</a>
+        <a class="nav-link" href="../admin/dashboard.html">Admin Console</a>
+      </div>
+      <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+      <div>
+        <div class="d-flex align-items-center gap-2">
+          <h1 class="h4 fw-bold mb-0">Cadet Approvals &amp; Removal (Super Admin Only)</h1>
+          <span id="totalCadetsBadge" class="badge text-bg-primary">Total: 0</span>
+        </div>
+        <p class="text-muted small mb-0">
+          Only Super Admins can approve, reject, remove, or reactivate cadet accounts.
+        </p>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <select id="statusFilter" class="form-select form-select-sm" style="width: auto;">
+          <option value="">All Statuses</option>
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+        </select>
+        <div class="form-check form-check-inline mb-0 small">
+          <input class="form-check-input" type="checkbox" id="showDeactivatedCheck" />
+          <label class="form-check-label" for="showDeactivatedCheck">Show Deactivated</label>
+        </div>
+        <input type="text" id="searchInput" class="form-control form-control-sm" placeholder="Search name, reg no, email..." style="min-width: 220px;" />
+        <button type="button" id="refreshBtn" class="btn btn-outline-secondary btn-sm">Refresh</button>
+      </div>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th>Register No</th>
+              <th>Name</th>
+              <th>Department</th>
+              <th>Shift / Year</th>
+              <th>Email</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="cadetsBody">
+            <tr><td colspan="7" class="text-center text-muted py-4">Loading cadets...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="../js/config.js"></script>
+  <script src="../js/auth-session.js"></script>
+  <script src="../js/super-admin-cadets.js"></script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Face Enrollment — NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./cadet-dashboard.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC — Face Enrollment
+      </a>
+      <div class="ms-auto d-flex gap-2">
+        <a href="./cadet-dashboard.html" class="btn btn-outline-light btn-sm">Back to Dashboard</a>
+        <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="row g-4 justify-content-center">
+      <div class="col-lg-6">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-body p-4">
+            <h1 class="h5 fw-bold mb-2">
+              <i class="fa-solid fa-shield-heart me-2 text-primary"></i>Biometric Informed Consent
+            </h1>
+            <p class="small text-muted">
+              Before capturing your face, please review how your biometric data is handled:
+            </p>
+            <ul class="small text-muted mb-3">
+              <li>Your camera captures <strong>3 live samples</strong> to compute a numerical 128-D face embedding.</li>
+              <li><strong>No raw photos</strong> are stored on the server; only the encrypted embedding is saved.</li>
+              <li>Embeddings are used solely for admin-supervised NCC event attendance verification.</li>
+              <li>Re-enrollment or deletion can be requested through an authorized NCC Admin.</li>
+              <li>If camera verification is unavailable or fails, manual admin verification remains available.</li>
+            </ul>
+
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" id="consentCheck" />
+              <label class="form-check-label small fw-semibold" for="consentCheck">
+                I have read the biometric notice and give informed consent to enroll my face embedding.
+              </label>
+            </div>
+
+            <div id="statusBadgeWrap" class="mb-3">
+              <span class="badge text-bg-secondary" id="cadetGateBadge">Checking account status...</span>
+            </div>
+
+            <div class="d-grid gap-2">
+              <button type="button" id="startCameraBtn" class="btn btn-primary" disabled>
+                <i class="fa-solid fa-camera me-2"></i>1. Start Camera &amp; Load Models
+              </button>
+              <button type="button" id="captureEnrollBtn" class="btn btn-success" disabled>
+                <i class="fa-solid fa-circle-check me-2"></i>2. Capture 3 Samples &amp; Enroll
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-body p-4">
+            <h2 class="h6 fw-bold mb-2">Camera Preview &amp; Quality Check</h2>
+            <video id="enrollVideo" autoplay playsinline muted class="w-100 rounded bg-dark mb-3" style="min-height: 260px; max-height: 340px; object-fit: cover;"></video>
+            <div class="progress mb-2" style="height: 18px;">
+              <div id="sampleProgress" class="progress-bar" role="progressbar" style="width: 0%;">0 / 3 samples</div>
+            </div>
+            <p class="small text-muted mb-0" id="qualityFeedback">
+              Check the consent box and click "Start Camera &amp; Load Models" to begin.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/vendor/face-api/dist/face-api.js"></script>
+  <script src="./js/config.js"></script>
+  <script src="./js/auth-session.js"></script>
+  <script src="./js/face-helper.js"></script>
+  <script src="./js/face-register.js"></script>
+</body>
+</html>

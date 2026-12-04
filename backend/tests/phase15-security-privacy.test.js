@@ -1,0 +1,277 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+
+const { createDatabase } = require("../config/db");
+const { createApp } = require("../app");
+const { provisionSuperAdmin } = require("../services/superAdminService");
+const { generateOdDocx, generateOdPdf } = require("../document-generator/odGenerator");
+
+function startTestServer(options = {}) {
+  const db = createDatabase(":memory:");
+  const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cadetone-sec-"));
+  const app = createApp(db, { rateLimitMax: 200, storageRoot, ...options });
+  const server = http.createServer(app);
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({
+        db,
+        server,
+        baseUrl: `http://127.0.0.1:${port}`,
+        close: () =>
+          new Promise((res) => {
+            if (typeof server.closeAllConnections === "function") {
+              server.closeAllConnections();
+            }
+            server.close(() => {
+              db.close();
+              fs.rmSync(storageRoot, { recursive: true, force: true });
+              res();
+            });
+          }),
+      });
+    });
+  });
+}
+
+function makeVec(seed) {
+  const v = [];
+  for (let i = 0; i < 128; i++) v.push(Math.sin(seed * (i + 1) * 0.29));
+  return v;
+}
+
+test("Phase 15: RBAC matrix blocks unauthorized roles and tampered JWTs", async () => {
+  const ctx = await startTestServer();
+  try {
+    provisionSuperAdmin(ctx.db, {
+      email: "super@srcas.ac.in",
+      password: "SuperPassword#2026",
+    });
+    const superAuth = await (
+      await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "super@srcas.ac.in", password: "SuperPassword#2026" }),
+      })
+    ).json();
+
+    await fetch(`${ctx.baseUrl}/api/super-admin/admins`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+      body: JSON.stringify({ email: "admin@srcas.ac.in", password: "AdminPassword123" }),
+    });
+    const adminAuth = await (
+      await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "admin@srcas.ac.in", password: "AdminPassword123" }),
+      })
+    ).json();
+
+    const reg = await (
+      await fetch(`${ctx.baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: "Cadet Sec",
+          register_number: "24SEC001",
+          department: "BSc CS",
+          shift: "I",
+          year: "II",
+          email: "sec001@srcas.ac.in",
+          password: "Password1234",
+        }),
+      })
+    ).json();
+    await fetch(`${ctx.baseUrl}/api/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: reg.dev_verification.token }),
+    });
+    const cadetAuth = await (
+      await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "sec001@srcas.ac.in", password: "Password1234" }),
+      })
+    ).json();
+
+    // Tampered JWT rejected with 401
+    const tampered = `${cadetAuth.token.slice(0, -4)}XXXX`;
+    assert.equal(
+      (await fetch(`${ctx.baseUrl}/api/cadets/me`, { headers: { Authorization: `Bearer ${tampered}` } })).status,
+      401
+    );
+
+    // Cadet blocked (403) from all admin & super-admin endpoints
+    for (const [method, url] of [
+      ["GET", "/api/admin/overview"],
+      ["GET", "/api/admin/cadets"],
+      ["GET", "/api/admin/events"],
+      ["GET", "/api/admin/od"],
+      ["GET", "/api/admin/reports"],
+      ["POST", "/api/admin/face/verify"],
+      ["GET", "/api/super-admin/overview"],
+      ["GET", "/api/super-admin/admins"],
+      ["GET", "/api/super-admin/cadets"],
+      ["GET", "/api/super-admin/audit-logs"],
+    ]) {
+      const r = await fetch(`${ctx.baseUrl}${url}`, {
+        method,
+        headers: { Authorization: `Bearer ${cadetAuth.token}` },
+      });
+      assert.equal(r.status, 403, `Expected 403 for cadet on ${method} ${url}`);
+    }
+
+    // Admin blocked (403) from all super-admin endpoints & cadet-only endpoints
+    for (const [method, url] of [
+      ["GET", "/api/super-admin/overview"],
+      ["GET", "/api/super-admin/admins"],
+      ["POST", "/api/super-admin/admins"],
+      ["GET", "/api/super-admin/cadets"],
+      ["DELETE", `/api/super-admin/cadets/${reg.cadet.id}`],
+      ["GET", "/api/super-admin/audit-logs"],
+      ["GET", "/api/cadets/me"],
+      ["POST", "/api/face/enroll"],
+    ]) {
+      const r = await fetch(`${ctx.baseUrl}${url}`, {
+        method,
+        headers: { Authorization: `Bearer ${adminAuth.token}` },
+      });
+      assert.equal(r.status, 403, `Expected 403 for admin on ${method} ${url}`);
+    }
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("Phase 15: protects biometric/secret fields, blocks SQLi, and enforces rate limiting", async () => {
+  const ctx = await startTestServer({ rateLimitMax: 5 });
+  try {
+    provisionSuperAdmin(ctx.db, {
+      email: "super@srcas.ac.in",
+      password: "SuperPassword#2026",
+    });
+    const superAuth = await (
+      await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "super@srcas.ac.in", password: "SuperPassword#2026" }),
+      })
+    ).json();
+
+    const reg = await (
+      await fetch(`${ctx.baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: "Cadet Privacy",
+          register_number: "24SEC002",
+          department: "BCA",
+          shift: "II",
+          year: "I",
+          email: "sec002@srcas.ac.in",
+          password: "Password1234",
+        }),
+      })
+    ).json();
+    await fetch(`${ctx.baseUrl}/api/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: reg.dev_verification.token }),
+    });
+    await fetch(`${ctx.baseUrl}/api/admin/cadets/${reg.cadet.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+      body: JSON.stringify({ approval_status: "approved", reason: "OK" }),
+    });
+    const cadetAuth = await (
+      await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "sec002@srcas.ac.in", password: "Password1234" }),
+      })
+    ).json();
+
+    await fetch(`${ctx.baseUrl}/api/face/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cadetAuth.token}` },
+      body: JSON.stringify({
+        consent_given: true,
+        embeddings: [makeVec(3.1), makeVec(3.1), makeVec(3.1)],
+      }),
+    });
+
+    // No password_hash or embedding_encrypted exposed in API responses
+    const adminCadets = await (
+      await fetch(`${ctx.baseUrl}/api/admin/cadets`, {
+        headers: { Authorization: `Bearer ${superAuth.token}` },
+      })
+    ).text();
+    assert.ok(!adminCadets.includes("password_hash"));
+    assert.ok(!adminCadets.includes("embedding_encrypted"));
+
+    const cadetMe = await (
+      await fetch(`${ctx.baseUrl}/api/cadets/me`, {
+        headers: { Authorization: `Bearer ${cadetAuth.token}` },
+      })
+    ).text();
+    assert.ok(!cadetMe.includes("password_hash"));
+    assert.ok(!cadetMe.includes("embedding_encrypted"));
+
+    // SQL injection payload in search query returns 0 rows safely
+    const sqliRes = await fetch(
+      `${ctx.baseUrl}/api/admin/cadets?q=${encodeURIComponent("' OR 1=1 --")}`,
+      { headers: { Authorization: `Bearer ${superAuth.token}` } }
+    );
+    assert.equal(sqliRes.status, 200);
+    const sqliJson = await sqliRes.json();
+    assert.equal(sqliJson.cadets.length, 0);
+
+    // Rate limit triggers 429 after exceeding max
+    let hit429 = false;
+    for (let i = 0; i < 6; i++) {
+      const r = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "sec002@srcas.ac.in", password: "wrong" }),
+      });
+      if (r.status === 429) hit429 = true;
+    }
+    assert.equal(hit429, true);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("Phase 15: multi-page OD generation handles 35 cadets cleanly in DOCX and PDF", async () => {
+  const cadets = Array.from({ length: 35 }, (_, idx) => ({
+    register_number: `24NCC${String(idx + 1).padStart(3, "0")}`,
+    full_name: `CADET TEST ${idx + 1}`,
+    department: "B.SC. COMPUTER SCIENCE",
+    shift: idx % 2 === 0 ? "I" : "II",
+    year: "II",
+  }));
+
+  const [docxBuf, pdfBuf] = await Promise.all([
+    generateOdDocx({
+      cadets,
+      particulars: "NCC ANNUAL TRAINING CAMP",
+      onDutyWording: "EXEMPTION FROM ALL ACADEMIC WORKS AND REGULAR CLASSES",
+    }),
+    generateOdPdf({
+      cadets,
+      particulars: "NCC ANNUAL TRAINING CAMP",
+      onDutyWording: "EXEMPTION FROM ALL ACADEMIC WORKS AND REGULAR CLASSES",
+    }),
+  ]);
+
+  assert.equal(docxBuf.subarray(0, 2).toString("utf8"), "PK");
+  assert.ok(docxBuf.length > 5000);
+  assert.equal(pdfBuf.subarray(0, 5).toString("utf8"), "%PDF-");
+  assert.ok(pdfBuf.length > 3000);
+});

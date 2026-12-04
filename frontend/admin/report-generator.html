@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Attendance Reports — Admin | NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="../css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./dashboard.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC — Admin
+      </a>
+      <div class="navbar-nav me-auto">
+        <a class="nav-link" href="./dashboard.html">Dashboard</a>
+        <a class="nav-link" href="./cadets.html">Cadets</a>
+        <a class="nav-link" href="./events.html">Events</a>
+        <a class="nav-link" href="./attendance.html">Attendance</a>
+        <a class="nav-link" href="./od-generator.html">OD Form</a>
+        <a class="nav-link active" href="./report-generator.html">Reports</a>
+        <a class="nav-link d-none" id="superAdminNavItem" href="../super-admin/dashboard.html">Super Admin</a>
+      </div>
+      <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="card border-0 shadow-sm p-3 mb-4">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-7">
+          <label class="form-label small fw-semibold" for="sessionSelect">Select Event / Session</label>
+          <select id="sessionSelect" class="form-select form-select-sm"></select>
+        </div>
+        <div class="col-md-5 text-md-end">
+          <button type="button" id="generateReportBtn" class="btn btn-primary btn-sm">
+            <i class="fa-solid fa-file-lines me-1"></i>Generate Attendance Report (Word .DOCX &amp; .PDF)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+      <div class="card-header bg-white fw-semibold d-flex flex-wrap justify-content-between gap-2">
+        <span>Session Attendance Details Preview</span>
+        <span class="small text-muted" id="summaryText">—</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th>S.No</th>
+              <th>Name</th>
+              <th>Register No</th>
+              <th>Department</th>
+              <th>Sign-In</th>
+              <th>Sign-Out</th>
+              <th>Duration</th>
+              <th>Method</th>
+            </tr>
+          </thead>
+          <tbody id="previewBody">
+            <tr><td colspan="8" class="text-center text-muted py-3">Select a session to preview attendance details.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+      <div class="card-header bg-white fw-semibold">Generated Attendance Report History</div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr>
+              <th>Event / Session</th>
+              <th>Signed In / Out</th>
+              <th>Generated</th>
+              <th>Downloads</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody">
+            <tr><td colspan="4" class="text-center text-muted py-3">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="../js/config.js"></script>
+  <script src="../js/auth-session.js"></script>
+  <script src="../js/admin-report.js"></script>
+</body>
+</html>

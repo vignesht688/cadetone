@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Dashboard — NCC OD Form Generator</title>
+  <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="../css/styles.css" />
+</head>
+<body class="bg-light">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="./dashboard.html">
+        <i class="fa-solid fa-shield-halved me-2"></i>SRCAS NCC — Admin
+      </a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#adminNav">
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="adminNav">
+        <ul class="navbar-nav me-auto">
+          <li class="nav-item"><a class="nav-link active" href="./dashboard.html">Dashboard</a></li>
+          <li class="nav-item"><a class="nav-link" href="./cadets.html">Cadets</a></li>
+          <li class="nav-item"><a class="nav-link" href="./events.html">Events</a></li>
+          <li class="nav-item"><a class="nav-link" href="./attendance.html">Attendance</a></li>
+          <li class="nav-item"><a class="nav-link" href="./od-generator.html">OD Form</a></li>
+          <li class="nav-item"><a class="nav-link" href="./report-generator.html">Reports</a></li>
+          <li class="nav-item d-none" id="superAdminNavItem">
+            <a class="nav-link text-warning" href="../super-admin/dashboard.html">Super Admin</a>
+          </li>
+        </ul>
+        <button type="button" id="logoutBtn" class="btn btn-outline-light btn-sm">Logout</button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="mb-4">
+      <h1 class="h4 fw-bold mb-0">Admin Operations Dashboard</h1>
+      <p class="text-muted small mb-0" id="signedInEmail"></p>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm"><div class="card-body">
+          <div class="text-muted small">Pending Approval</div>
+          <div class="h3 fw-bold text-warning mb-0" id="statPending">—</div>
+        </div></div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm"><div class="card-body">
+          <div class="text-muted small">Approved Cadets</div>
+          <div class="h3 fw-bold text-success mb-0" id="statApproved">—</div>
+        </div></div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm"><div class="card-body">
+          <div class="text-muted small">Enrolled Faces</div>
+          <div class="h3 fw-bold text-primary mb-0" id="statFaces">—</div>
+        </div></div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm"><div class="card-body">
+          <div class="text-muted small">Events</div>
+          <div class="h3 fw-bold mb-0" id="statEvents">—</div>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="row g-3">
+      <div class="col-md-6 col-lg-4">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-body">
+            <h2 class="h6 fw-bold"><i class="fa-solid fa-users me-2 text-primary"></i>Cadet Directory</h2>
+            <p class="small text-muted">Search cadets, edit academic details with audit reasons, and reset face enrollment. (Pending approvals are handled by Super Admin.)</p>
+            <a href="./cadets.html" class="btn btn-primary btn-sm">View &amp; Edit Cadets</a>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-4">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-body">
+            <h2 class="h6 fw-bold"><i class="fa-solid fa-calendar-days me-2 text-primary"></i>Events &amp; Attendance</h2>
+            <p class="small text-muted">Create NCC events/sessions, verify cadets via camera or manual fallback, and record sign-in/sign-out times.</p>
+            <a href="./events.html" class="btn btn-primary btn-sm me-2">Events</a>
+            <a href="./attendance.html" class="btn btn-outline-secondary btn-sm">Attendance</a>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-4">
+        <div class="card border-0 shadow-sm h-100">
+          <div class="card-body">
+            <h2 class="h6 fw-bold"><i class="fa-solid fa-file-word me-2 text-primary"></i>OD Form &amp; Attendance Reports</h2>
+            <p class="small text-muted">Generate the combined college OD Form and session Attendance Report in Word (.docx) &amp; PDF.</p>
+            <a href="./od-generator.html" class="btn btn-primary btn-sm me-2">OD Form</a>
+            <a href="./report-generator.html" class="btn btn-outline-secondary btn-sm">Reports</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+  <script src="../js/config.js"></script>
+  <script src="../js/auth-session.js"></script>
+  <script src="../js/admin-dashboard.js"></script>
+</body>
+</html>

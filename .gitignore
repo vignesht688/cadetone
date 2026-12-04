@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+
+# Environment & Secrets (never commit secrets or model keys)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Generated artifacts, local DB, & temporary uploads
+uploads/
+generated/
+tmp/
+backend/data/
+backend/storage/*
+!backend/storage/.gitkeep
+*.db
+*.sqlite
+*.docx
+*.pdf
+!NCC_OD_Generator_Complete_Project_Blueprint.pdf
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
