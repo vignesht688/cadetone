@@ -19,6 +19,8 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
-    "pdfmake": "^0.2.15"
+    "pdfmake": "^0.2.15",
+    "pg": "^8.23.1",
+    "serverless-http": "^4.0.0"
   }
 }

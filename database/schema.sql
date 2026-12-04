@@ -14,12 +14,15 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   auth_user_id UUID UNIQUE,
   email TEXT UNIQUE NOT NULL,
+  password_hash TEXT,
   role TEXT NOT NULL DEFAULT 'cadet'
     CHECK (role IN ('cadet', 'admin', 'super_admin')),
   account_status TEXT NOT NULL DEFAULT 'pending_verification'
     CHECK (account_status IN ('pending_verification', 'pending_approval', 'active', 'suspended', 'deactivated')),
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
   avatar_emoji TEXT NOT NULL DEFAULT '🎖️',
+  verification_token_hash TEXT,
+  verification_expires_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

@@ -42,7 +42,7 @@ async function loginAs(baseUrl, email, password) {
 test("Phase 7: only Super Admin can create/deactivate admins and view audit logs", async () => {
   const ctx = await startTestServer();
   try {
-    provisionSuperAdmin(ctx.db, {
+    await provisionSuperAdmin(ctx.db, {
       email: "super@srcas.ac.in",
       password: "SuperPassword#2026",
     });
@@ -112,7 +112,7 @@ test("Phase 7: only Super Admin can create/deactivate admins and view audit logs
 test("Phase 8: Admin can search, approve verified cadets, and apply audited corrections", async () => {
   const ctx = await startTestServer();
   try {
-    provisionSuperAdmin(ctx.db, {
+    await provisionSuperAdmin(ctx.db, {
       email: "super@srcas.ac.in",
       password: "SuperPassword#2026",
     });
@@ -214,7 +214,7 @@ test("Phase 8: Admin can search, approve verified cadets, and apply audited corr
 test("Super Admin only: remove cadet permanently or deactivate if attendance logs exist", async () => {
   const ctx = await startTestServer();
   try {
-    provisionSuperAdmin(ctx.db, {
+    await provisionSuperAdmin(ctx.db, {
       email: "super@srcas.ac.in",
       password: "SuperPassword#2026",
     });

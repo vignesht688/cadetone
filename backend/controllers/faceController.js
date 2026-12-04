@@ -18,11 +18,7 @@ const { writeAuditLog } = require("./superAdminController");
 const RETENTION_DAYS = 365;
 
 function createFaceController(db) {
-  /**
-   * POST /api/face/enroll
-   * Cadet-only, consent-required biometric enrollment.
-   */
-  function enrollFace(req, res) {
+  async function enrollFace(req, res) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const consentGiven = body.consent_given === true;
     const samples = body.embeddings;
@@ -37,14 +33,13 @@ function createFaceController(db) {
       });
     }
 
-    const cadet = db
-      .prepare(
-        `SELECT c.id, c.register_number, c.approval_status, p.account_status
-         FROM cadets c
-         JOIN profiles p ON p.id = c.profile_id
-         WHERE c.profile_id = ?`
-      )
-      .get(req.user.id);
+    const cadet = await db.get(
+      `SELECT c.id, c.register_number, c.approval_status, p.account_status
+       FROM cadets c
+       JOIN profiles p ON p.id = c.profile_id
+       WHERE c.profile_id = ?`,
+      req.user.id
+    );
 
     if (!cadet) {
       return res.status(404).json({ error: "Cadet record not found." });
@@ -55,9 +50,10 @@ function createFaceController(db) {
       });
     }
 
-    const existing = db
-      .prepare("SELECT id, status FROM face_data WHERE cadet_id = ?")
-      .get(cadet.id);
+    const existing = await db.get(
+      "SELECT id, status FROM face_data WHERE cadet_id = ?",
+      cadet.id
+    );
 
     const isRecapture = Boolean(existing && existing.status === "active");
 
@@ -74,59 +70,61 @@ function createFaceController(db) {
       Date.now() + RETENTION_DAYS * 24 * 60 * 60 * 1000
     ).toISOString();
 
-    let faceDataId;
-    db.exec("BEGIN");
     try {
-      if (existing) {
-        faceDataId = existing.id;
-        db.prepare(
-          `UPDATE face_data
-           SET embedding_encrypted = ?,
-               model_version = ?,
-               sample_count = ?,
-               consent_given = 1,
-               consent_timestamp = ?,
-               retention_expires_at = ?,
-               status = 'active',
-               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ?`
-        ).run(encrypted, modelVersion, samples.length, nowIso, expiresIso, existing.id);
-      } else {
-        faceDataId = crypto.randomUUID();
-        db.prepare(
-          `INSERT INTO face_data (
-            id, cadet_id, embedding_encrypted, model_version, sample_count,
-            consent_given, consent_timestamp, retention_expires_at, status
-          ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 'active')`
-        ).run(
-          faceDataId,
-          cadet.id,
-          encrypted,
-          modelVersion,
-          samples.length,
-          nowIso,
-          expiresIso
-        );
-      }
+      await db.transaction(async (tx) => {
+        let faceDataId;
+        if (existing) {
+          faceDataId = existing.id;
+          await tx.run(
+            `UPDATE face_data
+             SET embedding_encrypted = ?,
+                 model_version = ?,
+                 sample_count = ?,
+                 consent_given = ?,
+                 consent_timestamp = ?,
+                 retention_expires_at = ?,
+                 status = 'active',
+                 updated_at = ?
+             WHERE id = ?`,
+            encrypted,
+            modelVersion,
+            samples.length,
+            tx.b(true),
+            nowIso,
+            expiresIso,
+            nowIso,
+            existing.id
+          );
+        } else {
+          faceDataId = crypto.randomUUID();
+          await tx.run(
+            `INSERT INTO face_data (
+              id, cadet_id, embedding_encrypted, model_version, sample_count,
+              consent_given, consent_timestamp, retention_expires_at, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+            faceDataId,
+            cadet.id,
+            encrypted,
+            modelVersion,
+            samples.length,
+            tx.b(true),
+            nowIso,
+            expiresIso
+          );
+        }
 
-      if (isRecapture) {
-        writeAuditLog(db, {
-          actorId: req.user.id,
-          action: "cadet_face_recapture",
-          targetTable: "face_data",
-          targetId: faceDataId,
-          reason: "Cadet recaptured face embedding with informed consent",
-          details: { cadet_id: cadet.id, register_number: cadet.register_number },
-        });
-      }
-
-      db.exec("COMMIT");
+        if (isRecapture) {
+          await writeAuditLog(tx, {
+            actorId: req.user.id,
+            action: "cadet_face_recapture",
+            targetTable: "face_data",
+            targetId: faceDataId,
+            reason: "Cadet recaptured face embedding with informed consent",
+            details: { cadet_id: cadet.id, register_number: cadet.register_number },
+          });
+        }
+      });
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to save face enrollment." });
     }
 
@@ -147,12 +145,7 @@ function createFaceController(db) {
     });
   }
 
-  /**
-   * POST /api/admin/face/verify
-   * Admin/Super Admin only. Compares probe embedding against approved active cadets.
-   * Does NOT record attendance automatically; admin must confirm candidate identity.
-   */
-  function verifyFace(req, res) {
+  async function verifyFace(req, res) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
 
@@ -164,9 +157,10 @@ function createFaceController(db) {
     }
 
     if (sessionId) {
-      const session = db
-        .prepare("SELECT id, session_status FROM attendance_sessions WHERE id = ?")
-        .get(sessionId);
+      const session = await db.get(
+        "SELECT id, session_status FROM attendance_sessions WHERE id = ?",
+        sessionId
+      );
       if (!session) {
         return res.status(404).json({ error: "Attendance session not found." });
       }
@@ -177,25 +171,23 @@ function createFaceController(db) {
       }
     }
 
-    const enrolled = db
-      .prepare(
-        `SELECT
-           f.cadet_id,
-           f.embedding_encrypted,
-           f.model_version,
-           c.full_name,
-           c.register_number,
-           c.department,
-           c.shift,
-           c.year
-         FROM face_data f
-         JOIN cadets c ON c.id = f.cadet_id
-         JOIN profiles p ON p.id = c.profile_id
-         WHERE f.status = 'active'
-           AND c.approval_status = 'approved'
-           AND p.account_status = 'active'`
-      )
-      .all();
+    const enrolled = await db.all(
+      `SELECT
+         f.cadet_id,
+         f.embedding_encrypted,
+         f.model_version,
+         c.full_name,
+         c.register_number,
+         c.department,
+         c.shift,
+         c.year
+       FROM face_data f
+       JOIN cadets c ON c.id = f.cadet_id
+       JOIN profiles p ON p.id = c.profile_id
+       WHERE f.status = 'active'
+         AND c.approval_status = 'approved'
+         AND p.account_status = 'active'`
+    );
 
     if (enrolled.length === 0) {
       return res.status(200).json({
@@ -208,8 +200,6 @@ function createFaceController(db) {
     }
 
     let best = null;
-    let secondBestDist = Infinity;
-
     for (const row of enrolled) {
       let storedVec;
       try {
@@ -219,10 +209,7 @@ function createFaceController(db) {
       }
       const dist = euclideanDistance(probe, storedVec);
       if (!best || dist < best.distance) {
-        if (best) secondBestDist = Math.min(secondBestDist, best.distance);
         best = { row, distance: dist };
-      } else if (dist < secondBestDist) {
-        secondBestDist = dist;
       }
     }
 
@@ -239,13 +226,13 @@ function createFaceController(db) {
 
     let sessionAttendance = null;
     if (sessionId) {
-      const logs = db
-        .prepare(
-          `SELECT action, recorded_at
-           FROM attendance_logs
-           WHERE session_id = ? AND cadet_id = ? AND action IN ('sign_in', 'sign_out')`
-        )
-        .all(sessionId, best.row.cadet_id);
+      const logs = await db.all(
+        `SELECT action, recorded_at
+         FROM attendance_logs
+         WHERE session_id = ? AND cadet_id = ? AND action IN ('sign_in', 'sign_out')`,
+        sessionId,
+        best.row.cadet_id
+      );
       const signIn = logs.find((l) => l.action === "sign_in");
       const signOut = logs.find((l) => l.action === "sign_out");
       sessionAttendance = {
@@ -257,7 +244,7 @@ function createFaceController(db) {
     }
 
     const confidence = distanceToConfidence(best.distance);
-    writeAuditLog(db, {
+    await writeAuditLog(db, {
       actorId: req.user.id,
       action: "face_verify_candidate",
       targetTable: "cadets",

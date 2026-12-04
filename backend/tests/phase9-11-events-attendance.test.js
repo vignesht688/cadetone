@@ -30,7 +30,7 @@ function startTestServer() {
 }
 
 async function setupAdminAndApprovedCadet(ctx) {
-  provisionSuperAdmin(ctx.db, {
+  await provisionSuperAdmin(ctx.db, {
     email: "super@srcas.ac.in",
     password: "SuperPassword#2026",
   });

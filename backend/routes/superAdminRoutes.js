@@ -3,6 +3,7 @@
  */
 
 const express = require("express");
+const { asyncHandler } = require("../utils/asyncHandler");
 const { createAuthMiddleware } = require("../middleware/authMiddleware");
 const { createSuperAdminController } = require("../controllers/superAdminController");
 
@@ -11,17 +12,17 @@ function createSuperAdminRouter(db) {
   const { requireAuth, requireRole } = createAuthMiddleware(db);
   const controller = createSuperAdminController(db);
 
-  router.use(requireAuth, requireRole("super_admin"));
+  router.use(asyncHandler(requireAuth), requireRole("super_admin"));
 
-  router.get("/overview", controller.getOverview);
-  router.get("/admins", controller.listAdmins);
-  router.post("/admins", controller.createAdmin);
-  router.patch("/admins/:id", controller.updateAdminStatus);
-  router.get("/cadets", controller.listCadets);
-  router.delete("/cadets/:id", controller.removeCadet);
-  router.patch("/cadets/:id/reactivate", controller.reactivateCadet);
-  router.patch("/cadets/:id/verify-email", controller.verifyCadetEmail);
-  router.get("/audit-logs", controller.listAuditLogs);
+  router.get("/overview", asyncHandler(controller.getOverview));
+  router.get("/admins", asyncHandler(controller.listAdmins));
+  router.post("/admins", asyncHandler(controller.createAdmin));
+  router.patch("/admins/:id", asyncHandler(controller.updateAdminStatus));
+  router.get("/cadets", asyncHandler(controller.listCadets));
+  router.delete("/cadets/:id", asyncHandler(controller.removeCadet));
+  router.patch("/cadets/:id/reactivate", asyncHandler(controller.reactivateCadet));
+  router.patch("/cadets/:id/verify-email", asyncHandler(controller.verifyCadetEmail));
+  router.get("/audit-logs", asyncHandler(controller.listAuditLogs));
 
   return router;
 }

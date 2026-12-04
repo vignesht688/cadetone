@@ -41,7 +41,7 @@ function makeVec(seed, jitter = 0) {
 }
 
 async function setupUsers(ctx) {
-  provisionSuperAdmin(ctx.db, {
+  await provisionSuperAdmin(ctx.db, {
     email: "super@srcas.ac.in",
     password: "SuperPassword#2026",
   });
@@ -155,7 +155,7 @@ test("Phase 4: enforces approval, informed consent, sample consistency, encrypte
     assert.equal(enrollRes.status, 201);
 
     // Stored embedding is encrypted (v1:iv:tag:cipher)
-    const row = ctx.db.prepare("SELECT embedding_encrypted, status FROM face_data WHERE cadet_id = ?").get(cadetId);
+    const row = await ctx.db.get("SELECT embedding_encrypted, status FROM face_data WHERE cadet_id = ?", cadetId);
     assert.equal(row.status, "active");
     assert.ok(row.embedding_encrypted.startsWith("v1:"));
 
@@ -175,9 +175,10 @@ test("Phase 4: enforces approval, informed consent, sample consistency, encrypte
     const recaptureJson = await selfRecapture.json();
     assert.equal(recaptureJson.enrollment.recaptured, true);
 
-    const rowAfterRecapture = ctx.db
-      .prepare("SELECT embedding_encrypted FROM face_data WHERE cadet_id = ?")
-      .get(cadetId);
+    const rowAfterRecapture = await ctx.db.get(
+      "SELECT embedding_encrypted FROM face_data WHERE cadet_id = ?",
+      cadetId
+    );
     assert.notEqual(rowAfterRecapture.embedding_encrypted, row.embedding_encrypted);
 
     // Admin marks re_enroll_required -> cadet can also re-enroll

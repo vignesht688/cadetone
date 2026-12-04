@@ -124,7 +124,7 @@ test("Phase 5: blocks unverified login and isolates cadet dashboard to own recor
     assert.equal(listTry.status, 404);
 
     // Deactivating account immediately invalidates existing JWT
-    ctx.db.prepare("UPDATE profiles SET account_status = 'deactivated' WHERE id = ?").run(user.id);
+    await ctx.db.run("UPDATE profiles SET account_status = 'deactivated' WHERE id = ?", user.id);
     const deactivatedTry = await fetch(`${ctx.baseUrl}/api/cadets/me`, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -137,14 +137,14 @@ test("Phase 5: blocks unverified login and isolates cadet dashboard to own recor
 test("Phase 6: secure Super Admin provisioning prevents duplicate setup and role escalation", async () => {
   const ctx = await startTestServer();
   try {
-    const superAdmin = provisionSuperAdmin(ctx.db, {
+    const superAdmin = await provisionSuperAdmin(ctx.db, {
       email: "super@srcas.ac.in",
       password: "SuperStrongPassword#2026",
     });
     assert.equal(superAdmin.role, "super_admin");
 
     // Second provisioning attempt must fail
-    assert.throws(() =>
+    await assert.rejects(() =>
       provisionSuperAdmin(ctx.db, {
         email: "attacker@srcas.ac.in",
         password: "AnotherPassword#2026",
@@ -171,9 +171,9 @@ test("Phase 6: secure Super Admin provisioning prevents duplicate setup and role
     assert.equal(cadetMeTry.status, 403);
 
     // Audit log recorded provisioning
-    const audit = ctx.db
-      .prepare("SELECT action, actor_id FROM admin_activity_logs WHERE action = 'provision_super_admin'")
-      .get();
+    const audit = await ctx.db.get(
+      "SELECT action, actor_id FROM admin_activity_logs WHERE action = 'provision_super_admin'"
+    );
     assert.ok(audit);
     assert.equal(audit.actor_id, superAdmin.id);
 

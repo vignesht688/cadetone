@@ -18,9 +18,28 @@ const {
 const { computeSessionAttendance } = require("./attendanceController");
 const { writeAuditLog } = require("./superAdminController");
 
+function toIsoDateOnly(val) {
+  if (!val) return "";
+  if (val instanceof Date) return val.toISOString().slice(0, 10);
+  return String(val).slice(0, 10);
+}
+
+function parseJsonValue(val, fallback) {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === "string") {
+    try {
+      return JSON.parse(val || JSON.stringify(fallback));
+    } catch {
+      return fallback;
+    }
+  }
+  return val;
+}
+
 function formatLongDateUpper(yyyyMmDd) {
-  if (!yyyyMmDd) return "";
-  const d = new Date(`${yyyyMmDd}T00:00:00Z`);
+  const isoDate = toIsoDateOnly(yyyyMmDd);
+  if (!isoDate) return "";
+  const d = new Date(`${isoDate}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return String(yyyyMmDd);
   const day = d.getUTCDate();
   const suffix =
@@ -55,7 +74,7 @@ function createDocumentController(db, options = {}) {
     // If session_id is supplied without explicit cadet_ids, auto-select all cadets
     // who completed BOTH sign-in and sign-out in that session.
     if (sessionId) {
-      const sessData = computeSessionAttendance(db, sessionId);
+      const sessData = await computeSessionAttendance(db, sessionId);
       if (!sessData) {
         return res.status(404).json({ error: "Attendance session not found." });
       }
@@ -81,7 +100,7 @@ function createDocumentController(db, options = {}) {
       return res.status(400).json({ error: "Select at least one approved cadet." });
     }
 
-    const ev = db.prepare("SELECT * FROM events WHERE id = ?").get(eventId);
+    const ev = await db.get("SELECT * FROM events WHERE id = ?", eventId);
     if (!ev) {
       return res.status(404).json({ error: "Event not found." });
     }
@@ -96,17 +115,16 @@ function createDocumentController(db, options = {}) {
     }
 
     const placeholders = cadetIds.map(() => "?").join(", ");
-    const cadets = db
-      .prepare(
-        `SELECT c.id, c.full_name, c.register_number, c.department, c.shift, c.year
-         FROM cadets c
-         JOIN profiles p ON p.id = c.profile_id
-         WHERE c.id IN (${placeholders})
-           AND c.approval_status = 'approved'
-           AND p.account_status = 'active'
-         ORDER BY c.register_number ASC`
-      )
-      .all(...cadetIds);
+    const cadets = await db.all(
+      `SELECT c.id, c.full_name, c.register_number, c.department, c.shift, c.year
+       FROM cadets c
+       JOIN profiles p ON p.id = c.profile_id
+       WHERE c.id IN (${placeholders})
+         AND c.approval_status = 'approved'
+         AND p.account_status = 'active'
+       ORDER BY c.register_number ASC`,
+      ...cadetIds
+    );
 
     if (cadets.length !== cadetIds.length) {
       return res.status(400).json({
@@ -118,31 +136,29 @@ function createDocumentController(db, options = {}) {
     // may be included in an OD form.
     let completedSet;
     if (sessionId) {
-      const rows = db
-        .prepare(
-          `SELECT cadet_id
-           FROM attendance_logs
-           WHERE session_id = ?
-             AND action IN ('sign_in', 'sign_out')
-           GROUP BY cadet_id
-           HAVING SUM(CASE WHEN action = 'sign_in' THEN 1 ELSE 0 END) >= 1
-              AND SUM(CASE WHEN action = 'sign_out' THEN 1 ELSE 0 END) >= 1`
-        )
-        .all(sessionId);
+      const rows = await db.all(
+        `SELECT cadet_id
+         FROM attendance_logs
+         WHERE session_id = ?
+           AND action IN ('sign_in', 'sign_out')
+         GROUP BY cadet_id
+         HAVING SUM(CASE WHEN action = 'sign_in' THEN 1 ELSE 0 END) >= 1
+            AND SUM(CASE WHEN action = 'sign_out' THEN 1 ELSE 0 END) >= 1`,
+        sessionId
+      );
       completedSet = new Set(rows.map((r) => r.cadet_id));
     } else {
-      const rows = db
-        .prepare(
-          `SELECT l.cadet_id
-           FROM attendance_logs l
-           JOIN attendance_sessions s ON s.id = l.session_id
-           WHERE s.event_id = ?
-             AND l.action IN ('sign_in', 'sign_out')
-           GROUP BY l.cadet_id, l.session_id
-           HAVING SUM(CASE WHEN l.action = 'sign_in' THEN 1 ELSE 0 END) >= 1
-              AND SUM(CASE WHEN l.action = 'sign_out' THEN 1 ELSE 0 END) >= 1`
-        )
-        .all(eventId);
+      const rows = await db.all(
+        `SELECT l.cadet_id
+         FROM attendance_logs l
+         JOIN attendance_sessions s ON s.id = l.session_id
+         WHERE s.event_id = ?
+           AND l.action IN ('sign_in', 'sign_out')
+         GROUP BY l.cadet_id, l.session_id
+         HAVING SUM(CASE WHEN l.action = 'sign_in' THEN 1 ELSE 0 END) >= 1
+            AND SUM(CASE WHEN l.action = 'sign_out' THEN 1 ELSE 0 END) >= 1`,
+        eventId
+      );
       completedSet = new Set(rows.map((r) => r.cadet_id));
     }
 
@@ -161,43 +177,36 @@ function createDocumentController(db, options = {}) {
       generateOdPdf({ cadets, particulars, onDutyWording }),
     ]);
 
-    const docxStoragePath = saveDocument("od-documents", `od-${docId}.docx`, docxBuffer, storageRoot);
-    const pdfStoragePath = saveDocument("od-documents", `od-${docId}.pdf`, pdfBuffer, storageRoot);
+    const docxStoragePath = await saveDocument("od-documents", `od-${docId}.docx`, docxBuffer, storageRoot);
+    const pdfStoragePath = await saveDocument("od-documents", `od-${docId}.pdf`, pdfBuffer, storageRoot);
 
-    db.exec("BEGIN");
     try {
-      db.prepare(
-        `INSERT INTO od_documents (
-          id, event_id, particulars, on_duty_wording,
-          selected_cadets_snapshot, docx_storage_path, pdf_storage_path, generated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        docId,
-        eventId,
-        particulars,
-        onDutyWording,
-        JSON.stringify(cadets),
-        docxStoragePath,
-        pdfStoragePath,
-        req.user.id
-      );
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO od_documents (
+            id, event_id, particulars, on_duty_wording,
+            selected_cadets_snapshot, docx_storage_path, pdf_storage_path, generated_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          docId,
+          eventId,
+          particulars,
+          onDutyWording,
+          JSON.stringify(cadets),
+          docxStoragePath,
+          pdfStoragePath,
+          req.user.id
+        );
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action: "generate_od_document",
-        targetTable: "od_documents",
-        targetId: docId,
-        reason: `Generated OD form for ${cadets.length} cadet(s)`,
-        details: { event_id: eventId, cadet_count: cadets.length },
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action: "generate_od_document",
+          targetTable: "od_documents",
+          targetId: docId,
+          reason: `Generated OD form for ${cadets.length} cadet(s)`,
+          details: { event_id: eventId, cadet_count: cadets.length },
+        });
       });
-
-      db.exec("COMMIT");
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to save OD document record." });
     }
 
@@ -216,21 +225,19 @@ function createDocumentController(db, options = {}) {
     });
   }
 
-  function listOdDocuments(_req, res) {
-    const rows = db
-      .prepare(
-        `SELECT d.*, e.event_name, p.email AS generated_by_email
-         FROM od_documents d
-         JOIN events e ON e.id = d.event_id
-         LEFT JOIN profiles p ON p.id = d.generated_by
-         ORDER BY d.generated_at DESC
-         LIMIT 50`
-      )
-      .all();
+  async function listOdDocuments(_req, res) {
+    const rows = await db.all(
+      `SELECT d.*, e.event_name, p.email AS generated_by_email
+       FROM od_documents d
+       JOIN events e ON e.id = d.event_id
+       LEFT JOIN profiles p ON p.id = d.generated_by
+       ORDER BY d.generated_at DESC
+       LIMIT 50`
+    );
 
     return res.status(200).json({
       documents: rows.map((r) => {
-        const snapshot = JSON.parse(r.selected_cadets_snapshot || "[]");
+        const snapshot = parseJsonValue(r.selected_cadets_snapshot, []);
         return {
           id: r.id,
           event_id: r.event_id,
@@ -255,7 +262,7 @@ function createDocumentController(db, options = {}) {
       return res.status(400).json({ error: "session_id is required." });
     }
 
-    const data = computeSessionAttendance(db, sessionId);
+    const data = await computeSessionAttendance(db, sessionId);
     if (!data) {
       return res.status(404).json({ error: "Attendance session not found." });
     }
@@ -276,13 +283,13 @@ function createDocumentController(db, options = {}) {
       }),
     ]);
 
-    const docxStoragePath = saveDocument(
+    const docxStoragePath = await saveDocument(
       "attendance-reports",
       `report-${reportId}.docx`,
       docxBuffer,
       storageRoot
     );
-    const pdfStoragePath = saveDocument(
+    const pdfStoragePath = await saveDocument(
       "attendance-reports",
       `report-${reportId}.pdf`,
       pdfBuffer,
@@ -292,42 +299,35 @@ function createDocumentController(db, options = {}) {
     const summarySnapshot = {
       event_name: data.event.event_name,
       session_name: data.session.session_name,
-      session_date: data.session.session_date,
+      session_date: toIsoDateOnly(data.session.session_date),
       ...data.summary,
     };
 
-    db.exec("BEGIN");
     try {
-      db.prepare(
-        `INSERT INTO attendance_reports (
-          id, session_id, summary_snapshot, docx_storage_path, pdf_storage_path, generated_by, generated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        reportId,
-        sessionId,
-        JSON.stringify(summarySnapshot),
-        docxStoragePath,
-        pdfStoragePath,
-        req.user.id,
-        generatedAt
-      );
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO attendance_reports (
+            id, session_id, summary_snapshot, docx_storage_path, pdf_storage_path, generated_by, generated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          reportId,
+          sessionId,
+          JSON.stringify(summarySnapshot),
+          docxStoragePath,
+          pdfStoragePath,
+          req.user.id,
+          generatedAt
+        );
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action: "generate_attendance_report",
-        targetTable: "attendance_reports",
-        targetId: reportId,
-        reason: `Generated attendance report for ${data.event.event_name} - ${data.session.session_name}`,
-        details: summarySnapshot,
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action: "generate_attendance_report",
+          targetTable: "attendance_reports",
+          targetId: reportId,
+          reason: `Generated attendance report for ${data.event.event_name} - ${data.session.session_name}`,
+          details: summarySnapshot,
+        });
       });
-
-      db.exec("COMMIT");
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to save attendance report record." });
     }
 
@@ -345,22 +345,20 @@ function createDocumentController(db, options = {}) {
     });
   }
 
-  function listReports(_req, res) {
-    const rows = db
-      .prepare(
-        `SELECT r.*, p.email AS generated_by_email
-         FROM attendance_reports r
-         LEFT JOIN profiles p ON p.id = r.generated_by
-         ORDER BY r.generated_at DESC
-         LIMIT 50`
-      )
-      .all();
+  async function listReports(_req, res) {
+    const rows = await db.all(
+      `SELECT r.*, p.email AS generated_by_email
+       FROM attendance_reports r
+       LEFT JOIN profiles p ON p.id = r.generated_by
+       ORDER BY r.generated_at DESC
+       LIMIT 50`
+    );
 
     return res.status(200).json({
       reports: rows.map((r) => ({
         id: r.id,
         session_id: r.session_id,
-        summary: JSON.parse(r.summary_snapshot || "{}"),
+        summary: parseJsonValue(r.summary_snapshot, {}),
         generated_by_email: r.generated_by_email,
         generated_at: r.generated_at,
         docx_download_url: `/api/admin/documents/download/report/${r.id}/docx`,
@@ -369,7 +367,7 @@ function createDocumentController(db, options = {}) {
     });
   }
 
-  function downloadDocument(req, res) {
+  async function downloadDocument(req, res) {
     const { type, id, format } = req.params;
     if (!["od", "report"].includes(type)) {
       return res.status(400).json({ error: "Invalid document type." });
@@ -380,10 +378,11 @@ function createDocumentController(db, options = {}) {
 
     const row =
       type === "od"
-        ? db.prepare("SELECT docx_storage_path, pdf_storage_path FROM od_documents WHERE id = ?").get(id)
-        : db
-            .prepare("SELECT docx_storage_path, pdf_storage_path FROM attendance_reports WHERE id = ?")
-            .get(id);
+        ? await db.get("SELECT docx_storage_path, pdf_storage_path FROM od_documents WHERE id = ?", id)
+        : await db.get(
+            "SELECT docx_storage_path, pdf_storage_path FROM attendance_reports WHERE id = ?",
+            id
+          );
 
     if (!row) {
       return res.status(404).json({ error: "Document not found." });
@@ -396,7 +395,7 @@ function createDocumentController(db, options = {}) {
 
     let fileBuf;
     try {
-      fileBuf = readDocumentAuthorized(storageKey, req.user.role, storageRoot);
+      fileBuf = await readDocumentAuthorized(storageKey, req.user.role, storageRoot);
     } catch (err) {
       return res.status(err.statusCode || 404).json({ error: err.message });
     }

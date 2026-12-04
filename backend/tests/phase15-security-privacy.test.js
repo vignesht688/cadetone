@@ -47,7 +47,7 @@ function makeVec(seed) {
 test("Phase 15: RBAC matrix blocks unauthorized roles and tampered JWTs", async () => {
   const ctx = await startTestServer();
   try {
-    provisionSuperAdmin(ctx.db, {
+    await provisionSuperAdmin(ctx.db, {
       email: "super@srcas.ac.in",
       password: "SuperPassword#2026",
     });
@@ -152,7 +152,7 @@ test("Phase 15: RBAC matrix blocks unauthorized roles and tampered JWTs", async 
 test("Phase 15: protects biometric/secret fields, blocks SQLi, and enforces rate limiting", async () => {
   const ctx = await startTestServer({ rateLimitMax: 5 });
   try {
-    provisionSuperAdmin(ctx.db, {
+    await provisionSuperAdmin(ctx.db, {
       email: "super@srcas.ac.in",
       password: "SuperPassword#2026",
     });

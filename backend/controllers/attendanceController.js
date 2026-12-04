@@ -14,34 +14,29 @@ const { writeAuditLog } = require("./superAdminController");
 
 const ALLOWED_METHODS = new Set(["face_match", "manual_verification"]);
 
-function computeSessionAttendance(db, sessionId) {
-  const session = db
-    .prepare("SELECT * FROM attendance_sessions WHERE id = ?")
-    .get(sessionId);
+async function computeSessionAttendance(db, sessionId) {
+  const session = await db.get("SELECT * FROM attendance_sessions WHERE id = ?", sessionId);
   if (!session) return null;
 
-  const event = db.prepare("SELECT * FROM events WHERE id = ?").get(session.event_id);
+  const event = await db.get("SELECT * FROM events WHERE id = ?", session.event_id);
 
-  const eligibleCadets = db
-    .prepare(
-      `SELECT c.id, c.full_name, c.register_number, c.department, c.shift, c.year
-       FROM cadets c
-       JOIN profiles p ON p.id = c.profile_id
-       WHERE c.approval_status = 'approved' AND p.account_status = 'active'
-       ORDER BY c.register_number ASC`
-    )
-    .all();
+  const eligibleCadets = await db.all(
+    `SELECT c.id, c.full_name, c.register_number, c.department, c.shift, c.year
+     FROM cadets c
+     JOIN profiles p ON p.id = c.profile_id
+     WHERE c.approval_status = 'approved' AND p.account_status = 'active'
+     ORDER BY c.register_number ASC`
+  );
 
-  const logs = db
-    .prepare(
-      `SELECT l.*, c.full_name, c.register_number, p.email AS recorded_by_email
-       FROM attendance_logs l
-       JOIN cadets c ON c.id = l.cadet_id
-       LEFT JOIN profiles p ON p.id = l.recorded_by
-       WHERE l.session_id = ?
-       ORDER BY l.recorded_at ASC`
-    )
-    .all(sessionId);
+  const logs = await db.all(
+    `SELECT l.*, c.full_name, c.register_number, p.email AS recorded_by_email
+     FROM attendance_logs l
+     JOIN cadets c ON c.id = l.cadet_id
+     LEFT JOIN profiles p ON p.id = l.recorded_by
+     WHERE l.session_id = ?
+     ORDER BY l.recorded_at ASC`,
+    sessionId
+  );
 
   const byCadet = new Map();
   for (const log of logs) {
@@ -106,22 +101,20 @@ function computeSessionAttendance(db, sessionId) {
 }
 
 function createAttendanceController(db) {
-  function getSessionAttendance(req, res) {
-    const data = computeSessionAttendance(db, req.params.id);
+  async function getSessionAttendance(req, res) {
+    const data = await computeSessionAttendance(db, req.params.id);
     if (!data) {
       return res.status(404).json({ error: "Attendance session not found." });
     }
     return res.status(200).json(data);
   }
 
-  function validateEligibility(sessionId, cadetId) {
+  async function validateEligibility(sessionId, cadetId) {
     if (!sessionId || !cadetId) {
       return { status: 400, error: "session_id and cadet_id are required." };
     }
 
-    const session = db
-      .prepare("SELECT * FROM attendance_sessions WHERE id = ?")
-      .get(sessionId);
+    const session = await db.get("SELECT * FROM attendance_sessions WHERE id = ?", sessionId);
     if (!session) {
       return { status: 404, error: "Attendance session not found." };
     }
@@ -132,14 +125,13 @@ function createAttendanceController(db) {
       };
     }
 
-    const cadet = db
-      .prepare(
-        `SELECT c.id, c.full_name, c.register_number, c.approval_status, p.account_status
-         FROM cadets c
-         JOIN profiles p ON p.id = c.profile_id
-         WHERE c.id = ?`
-      )
-      .get(cadetId);
+    const cadet = await db.get(
+      `SELECT c.id, c.full_name, c.register_number, c.approval_status, p.account_status
+       FROM cadets c
+       JOIN profiles p ON p.id = c.profile_id
+       WHERE c.id = ?`,
+      cadetId
+    );
 
     if (!cadet) {
       return { status: 404, error: "Cadet not found." };
@@ -154,7 +146,7 @@ function createAttendanceController(db) {
     return { session, cadet };
   }
 
-  function recordSignIn(req, res) {
+  async function recordSignIn(req, res) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
     const cadetId = typeof body.cadet_id === "string" ? body.cadet_id.trim() : "";
@@ -166,16 +158,16 @@ function createAttendanceController(db) {
     const confidence =
       typeof body.match_confidence === "number" ? body.match_confidence : null;
 
-    const check = validateEligibility(sessionId, cadetId);
+    const check = await validateEligibility(sessionId, cadetId);
     if (check.error) {
       return res.status(check.status).json({ error: check.error });
     }
 
-    const existingSignIn = db
-      .prepare(
-        "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1"
-      )
-      .get(sessionId, cadetId);
+    const existingSignIn = await db.get(
+      "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1",
+      sessionId,
+      cadetId
+    );
 
     if (existingSignIn) {
       return res.status(409).json({
@@ -187,12 +179,19 @@ function createAttendanceController(db) {
     const logId = crypto.randomUUID();
     const recordedAt = new Date().toISOString();
 
-    db.prepare(
+    await db.run(
       `INSERT INTO attendance_logs (
         id, cadet_id, session_id, action, recorded_at,
         verification_method, match_confidence, recorded_by
-      ) VALUES (?, ?, ?, 'sign_in', ?, ?, ?, ?)`
-    ).run(logId, cadetId, sessionId, recordedAt, method, confidence, req.user.id);
+      ) VALUES (?, ?, ?, 'sign_in', ?, ?, ?, ?)`,
+      logId,
+      cadetId,
+      sessionId,
+      recordedAt,
+      method,
+      confidence,
+      req.user.id
+    );
 
     return res.status(201).json({
       message: `Sign-in recorded for ${check.cadet.register_number}.`,
@@ -209,7 +208,7 @@ function createAttendanceController(db) {
     });
   }
 
-  function recordSignOut(req, res) {
+  async function recordSignOut(req, res) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
     const cadetId = typeof body.cadet_id === "string" ? body.cadet_id.trim() : "";
@@ -221,16 +220,16 @@ function createAttendanceController(db) {
     const confidence =
       typeof body.match_confidence === "number" ? body.match_confidence : null;
 
-    const check = validateEligibility(sessionId, cadetId);
+    const check = await validateEligibility(sessionId, cadetId);
     if (check.error) {
       return res.status(check.status).json({ error: check.error });
     }
 
-    const existingSignIn = db
-      .prepare(
-        "SELECT id FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1"
-      )
-      .get(sessionId, cadetId);
+    const existingSignIn = await db.get(
+      "SELECT id FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1",
+      sessionId,
+      cadetId
+    );
 
     if (!existingSignIn) {
       return res.status(400).json({
@@ -238,11 +237,11 @@ function createAttendanceController(db) {
       });
     }
 
-    const existingSignOut = db
-      .prepare(
-        "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_out' LIMIT 1"
-      )
-      .get(sessionId, cadetId);
+    const existingSignOut = await db.get(
+      "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_out' LIMIT 1",
+      sessionId,
+      cadetId
+    );
 
     if (existingSignOut) {
       return res.status(409).json({
@@ -254,12 +253,19 @@ function createAttendanceController(db) {
     const logId = crypto.randomUUID();
     const recordedAt = new Date().toISOString();
 
-    db.prepare(
+    await db.run(
       `INSERT INTO attendance_logs (
         id, cadet_id, session_id, action, recorded_at,
         verification_method, match_confidence, recorded_by
-      ) VALUES (?, ?, ?, 'sign_out', ?, ?, ?, ?)`
-    ).run(logId, cadetId, sessionId, recordedAt, method, confidence, req.user.id);
+      ) VALUES (?, ?, ?, 'sign_out', ?, ?, ?, ?)`,
+      logId,
+      cadetId,
+      sessionId,
+      recordedAt,
+      method,
+      confidence,
+      req.user.id
+    );
 
     return res.status(201).json({
       message: `Sign-out recorded for ${check.cadet.register_number}.`,
@@ -276,7 +282,7 @@ function createAttendanceController(db) {
     });
   }
 
-  function recordCorrection(req, res) {
+  async function recordCorrection(req, res) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
     const cadetId = typeof body.cadet_id === "string" ? body.cadet_id.trim() : "";
@@ -295,22 +301,23 @@ function createAttendanceController(db) {
       });
     }
 
-    const session = db
-      .prepare("SELECT id FROM attendance_sessions WHERE id = ?")
-      .get(sessionId);
+    const session = await db.get("SELECT id FROM attendance_sessions WHERE id = ?", sessionId);
     if (!session) {
       return res.status(404).json({ error: "Attendance session not found." });
     }
 
-    const cadet = db.prepare("SELECT id, register_number FROM cadets WHERE id = ?").get(cadetId);
+    const cadet = await db.get("SELECT id, register_number FROM cadets WHERE id = ?", cadetId);
     if (!cadet) {
       return res.status(404).json({ error: "Cadet not found." });
     }
 
     if (correctsLogId) {
-      const targetLog = db
-        .prepare("SELECT id FROM attendance_logs WHERE id = ? AND session_id = ? AND cadet_id = ?")
-        .get(correctsLogId, sessionId, cadetId);
+      const targetLog = await db.get(
+        "SELECT id FROM attendance_logs WHERE id = ? AND session_id = ? AND cadet_id = ?",
+        correctsLogId,
+        sessionId,
+        cadetId
+      );
       if (!targetLog) {
         return res.status(404).json({ error: "Referenced attendance log entry not found." });
       }
@@ -319,36 +326,38 @@ function createAttendanceController(db) {
     const logId = crypto.randomUUID();
     const recordedAt = new Date().toISOString();
 
-    db.exec("BEGIN");
     try {
-      db.prepare(
-        `INSERT INTO attendance_logs (
-          id, cadet_id, session_id, action, recorded_at,
-          verification_method, recorded_by, reason, is_correction, corrects_log_id
-        ) VALUES (?, ?, ?, 'correction', ?, 'admin_correction', ?, ?, 1, ?)`
-      ).run(logId, cadetId, sessionId, recordedAt, req.user.id, reason, correctsLogId);
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO attendance_logs (
+            id, cadet_id, session_id, action, recorded_at,
+            verification_method, recorded_by, reason, is_correction, corrects_log_id
+          ) VALUES (?, ?, ?, 'correction', ?, 'admin_correction', ?, ?, ?, ?)`,
+          logId,
+          cadetId,
+          sessionId,
+          recordedAt,
+          req.user.id,
+          reason,
+          db.b(true),
+          correctsLogId
+        );
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action: "attendance_correction",
-        targetTable: "attendance_logs",
-        targetId: logId,
-        reason,
-        details: {
-          session_id: sessionId,
-          cadet_id: cadetId,
-          register_number: cadet.register_number,
-          corrects_log_id: correctsLogId,
-        },
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action: "attendance_correction",
+          targetTable: "attendance_logs",
+          targetId: logId,
+          reason,
+          details: {
+            session_id: sessionId,
+            cadet_id: cadetId,
+            register_number: cadet.register_number,
+            corrects_log_id: correctsLogId,
+          },
+        });
       });
-
-      db.exec("COMMIT");
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to record attendance correction." });
     }
 

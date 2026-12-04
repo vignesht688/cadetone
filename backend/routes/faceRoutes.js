@@ -4,6 +4,7 @@
 
 const express = require("express");
 const rateLimit = require("express-rate-limit");
+const { asyncHandler } = require("../utils/asyncHandler");
 const { createAuthMiddleware } = require("../middleware/authMiddleware");
 const { createFaceController } = require("../controllers/faceController");
 
@@ -23,9 +24,9 @@ function createFaceRouter(db, options = {}) {
   router.post(
     "/enroll",
     faceLimiter,
-    requireAuth,
+    asyncHandler(requireAuth),
     requireRole("cadet"),
-    controller.enrollFace
+    asyncHandler(controller.enrollFace)
   );
 
   return router;

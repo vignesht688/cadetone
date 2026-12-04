@@ -37,3 +37,8 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Deployment CLI & build outputs
+.netlify/
+.vercel/
+frontend/vendor/

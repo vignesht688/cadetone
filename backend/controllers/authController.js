@@ -1,6 +1,6 @@
 /**
- * Authentication & Cadet Registration Controller (Localhost-first Phase 3).
- * Enforces server-assigned 'cadet' role and email verification before admin approval.
+ * Authentication & Cadet Registration Controller.
+ * Supports both localhost SQLite and cloud Supabase PostgreSQL via dbClient.
  */
 
 const crypto = require("node:crypto");
@@ -15,11 +15,25 @@ const { validateRegistrationInput } = require("../utils/validators");
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Builds localhost verification preview metadata when running outside production.
- * @param {import("express").Request} req
- * @param {string} rawToken
- */
+const ALLOWED_EMOJIS = [
+  "🎖️",
+  "🪖",
+  "🛡️",
+  "🦅",
+  "⭐",
+  "🦁",
+  "🔥",
+  "🎯",
+  "🧑‍🎓",
+  "👩‍🎓",
+  "🧑‍✈️",
+  "🚀",
+  "⚡",
+  "🏆",
+  "🧭",
+  "🫡",
+];
+
 function buildDevVerificationPreview(req, rawToken) {
   if (process.env.NODE_ENV === "production") return undefined;
   const host = req.get("host") || `localhost:${process.env.PORT || 5000}`;
@@ -31,11 +45,7 @@ function buildDevVerificationPreview(req, rawToken) {
 }
 
 function createAuthController(db) {
-  /**
-   * POST /api/auth/register
-   * Public cadet registration. Always assigns role='cadet' on the server.
-   */
-  function registerCadet(req, res) {
+  async function registerCadet(req, res) {
     const validation = validateRegistrationInput(req.body);
     if (!validation.valid) {
       return res.status(400).json({
@@ -47,10 +57,10 @@ function createAuthController(db) {
     const { full_name, register_number, department, shift, year, email, password } =
       validation.data;
 
-    // Check duplicates explicitly to return clear, field-specific 409 conflicts
-    const existingEmail = db
-      .prepare("SELECT id FROM profiles WHERE lower(email) = ?")
-      .get(email);
+    const existingEmail = await db.get(
+      "SELECT id FROM profiles WHERE lower(email) = ?",
+      email
+    );
     if (existingEmail) {
       return res.status(409).json({
         error: "An account with this email already exists.",
@@ -58,9 +68,10 @@ function createAuthController(db) {
       });
     }
 
-    const existingRegNo = db
-      .prepare("SELECT id FROM cadets WHERE upper(register_number) = ?")
-      .get(register_number);
+    const existingRegNo = await db.get(
+      "SELECT id FROM cadets WHERE upper(register_number) = ?",
+      register_number
+    );
     if (existingRegNo) {
       return res.status(409).json({
         error: "A cadet with this register number is already registered.",
@@ -75,28 +86,35 @@ function createAuthController(db) {
     const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
 
     try {
-      db.exec("BEGIN");
-      db.prepare(
-        `INSERT INTO profiles (
-          id, email, password_hash, role, account_status,
-          email_verified, verification_token_hash, verification_expires_at
-        ) VALUES (?, ?, ?, 'cadet', 'pending_verification', 0, ?, ?)`
-      ).run(profileId, email, passwordHash, tokenHash, expiresAt);
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO profiles (
+            id, email, password_hash, role, account_status,
+            email_verified, verification_token_hash, verification_expires_at
+          ) VALUES (?, ?, ?, 'cadet', 'pending_verification', ?, ?, ?)`,
+          profileId,
+          email,
+          passwordHash,
+          tx.b(false),
+          tokenHash,
+          expiresAt
+        );
 
-      db.prepare(
-        `INSERT INTO cadets (
-          id, profile_id, full_name, register_number, department, shift, year, approval_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`
-      ).run(cadetId, profileId, full_name, register_number, department, shift, year);
-
-      db.exec("COMMIT");
+        await tx.run(
+          `INSERT INTO cadets (
+            id, profile_id, full_name, register_number, department, shift, year, approval_status
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+          cadetId,
+          profileId,
+          full_name,
+          register_number,
+          department,
+          shift,
+          year
+        );
+      });
     } catch (err) {
-      try {
-        db.exec("ROLLBACK");
-      } catch (_) {
-        // ignore rollback error
-      }
-      if (String(err.message).includes("UNIQUE")) {
+      if (err.code === "23505" || String(err.message).includes("UNIQUE")) {
         return res.status(409).json({
           error: "Duplicate email or register number.",
         });
@@ -131,11 +149,7 @@ function createAuthController(db) {
     return res.status(201).json(response);
   }
 
-  /**
-   * GET/POST /api/auth/verify-email
-   * Verifies email token and advances account_status to pending_approval.
-   */
-  function verifyEmail(req, res) {
+  async function verifyEmail(req, res) {
     const rawToken =
       (req.query && typeof req.query.token === "string" && req.query.token.trim()) ||
       (req.body && typeof req.body.token === "string" && req.body.token.trim()) ||
@@ -146,19 +160,18 @@ function createAuthController(db) {
     }
 
     const tokenHash = hashToken(rawToken);
-    const profile = db
-      .prepare(
-        `SELECT id, email, email_verified, account_status, verification_expires_at
-         FROM profiles
-         WHERE verification_token_hash = ?`
-      )
-      .get(tokenHash);
+    const profile = await db.get(
+      `SELECT id, email, email_verified, account_status, verification_expires_at
+       FROM profiles
+       WHERE verification_token_hash = ?`,
+      tokenHash
+    );
 
     if (!profile) {
       return res.status(400).json({ error: "Invalid or already used verification token." });
     }
 
-    if (profile.email_verified === 1) {
+    if (db.isTrue(profile.email_verified)) {
       return res.status(200).json({
         message: "Email is already verified.",
         email: profile.email,
@@ -175,15 +188,18 @@ function createAuthController(db) {
       });
     }
 
-    db.prepare(
+    await db.run(
       `UPDATE profiles
-       SET email_verified = 1,
+       SET email_verified = ?,
            account_status = 'pending_approval',
            verification_token_hash = NULL,
            verification_expires_at = NULL,
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ?`
-    ).run(profile.id);
+           updated_at = ?
+       WHERE id = ?`,
+      db.b(true),
+      new Date().toISOString(),
+      profile.id
+    );
 
     return res.status(200).json({
       message: "Email verified successfully. Your account is now awaiting admin approval.",
@@ -193,11 +209,7 @@ function createAuthController(db) {
     });
   }
 
-  /**
-   * POST /api/auth/resend-verification
-   * Issues a fresh verification token for an unverified cadet profile.
-   */
-  function resendVerification(req, res) {
+  async function resendVerification(req, res) {
     const email =
       req.body && typeof req.body.email === "string"
         ? req.body.email.trim().toLowerCase()
@@ -206,31 +218,35 @@ function createAuthController(db) {
       return res.status(400).json({ error: "Email is required." });
     }
 
-    const profile = db
-      .prepare("SELECT id, email, email_verified FROM profiles WHERE lower(email) = ?")
-      .get(email);
+    const profile = await db.get(
+      "SELECT id, email, email_verified FROM profiles WHERE lower(email) = ?",
+      email
+    );
 
     if (!profile) {
-      // Avoid user enumeration; return generic 200 message
       return res.status(200).json({
         message: "If an unverified account exists for that email, a verification link was issued.",
       });
     }
 
-    if (profile.email_verified === 1) {
+    if (db.isTrue(profile.email_verified)) {
       return res.status(400).json({ error: "Email is already verified." });
     }
 
     const { rawToken, tokenHash } = createVerificationToken();
     const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
 
-    db.prepare(
+    await db.run(
       `UPDATE profiles
        SET verification_token_hash = ?,
            verification_expires_at = ?,
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ?`
-    ).run(tokenHash, expiresAt, profile.id);
+           updated_at = ?
+       WHERE id = ?`,
+      tokenHash,
+      expiresAt,
+      new Date().toISOString(),
+      profile.id
+    );
 
     const payload = {
       message: "Verification link re-issued.",
@@ -242,11 +258,7 @@ function createAuthController(db) {
     return res.status(200).json(payload);
   }
 
-  /**
-   * POST /api/auth/login
-   * Verifies email + password, enforces verified & non-suspended status, and issues JWT.
-   */
-  function login(req, res) {
+  async function login(req, res) {
     const email =
       req.body && typeof req.body.email === "string"
         ? req.body.email.trim().toLowerCase()
@@ -258,13 +270,12 @@ function createAuthController(db) {
       return res.status(400).json({ error: "Email and password are required." });
     }
 
-    const profile = db
-      .prepare(
-        `SELECT id, email, password_hash, role, account_status, email_verified, avatar_emoji
-         FROM profiles
-         WHERE lower(email) = ?`
-      )
-      .get(email);
+    const profile = await db.get(
+      `SELECT id, email, password_hash, role, account_status, email_verified, avatar_emoji
+       FROM profiles
+       WHERE lower(email) = ?`,
+      email
+    );
 
     if (!profile || !verifyPassword(password, profile.password_hash)) {
       return res.status(401).json({ error: "Invalid email or password." });
@@ -274,7 +285,7 @@ function createAuthController(db) {
       return res.status(403).json({ error: "Your account is deactivated or suspended." });
     }
 
-    if (profile.email_verified !== 1) {
+    if (!db.isTrue(profile.email_verified)) {
       return res.status(403).json({
         error: "Please verify your email address before logging in.",
         code: "EMAIL_NOT_VERIFIED",
@@ -285,9 +296,10 @@ function createAuthController(db) {
     let displayName = profile.email;
     let registerNumber = null;
     if (profile.role === "cadet") {
-      const cad = db
-        .prepare("SELECT full_name, register_number FROM cadets WHERE profile_id = ?")
-        .get(profile.id);
+      const cad = await db.get(
+        "SELECT full_name, register_number FROM cadets WHERE profile_id = ?",
+        profile.id
+      );
       if (cad) {
         displayName = cad.full_name;
         registerNumber = cad.register_number;
@@ -310,33 +322,13 @@ function createAuthController(db) {
     });
   }
 
-  const ALLOWED_EMOJIS = [
-    "🎖️",
-    "🪖",
-    "🛡️",
-    "🦅",
-    "⭐",
-    "🦁",
-    "🔥",
-    "🎯",
-    "🧑‍🎓",
-    "👩‍🎓",
-    "🧑‍✈️",
-    "🚀",
-    "⚡",
-    "🏆",
-    "🧭",
-    "🫡",
-  ];
-
-  function getMe(req, res) {
+  async function getMe(req, res) {
     let cadet = null;
     if (req.user.role === "cadet") {
-      cadet = db
-        .prepare(
-          "SELECT id, full_name, register_number, department, shift, year, approval_status FROM cadets WHERE profile_id = ?"
-        )
-        .get(req.user.id);
+      cadet = await db.get(
+        "SELECT id, full_name, register_number, department, shift, year, approval_status FROM cadets WHERE profile_id = ?",
+        req.user.id
+      );
     }
     return res.status(200).json({
       user: {
@@ -349,7 +341,7 @@ function createAuthController(db) {
     });
   }
 
-  function updateProfileEmoji(req, res) {
+  async function updateProfileEmoji(req, res) {
     const emoji =
       req.body && typeof req.body.avatar_emoji === "string"
         ? req.body.avatar_emoji.trim()
@@ -362,11 +354,14 @@ function createAuthController(db) {
       });
     }
 
-    db.prepare(
+    await db.run(
       `UPDATE profiles
-       SET avatar_emoji = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ?`
-    ).run(emoji, req.user.id);
+       SET avatar_emoji = ?, updated_at = ?
+       WHERE id = ?`,
+      emoji,
+      new Date().toISOString(),
+      req.user.id
+    );
 
     return res.status(200).json({
       message: "Profile emoji updated.",
@@ -374,7 +369,7 @@ function createAuthController(db) {
     });
   }
 
-  function changePassword(req, res) {
+  async function changePassword(req, res) {
     const currentPassword =
       req.body && typeof req.body.current_password === "string"
         ? req.body.current_password
@@ -390,20 +385,24 @@ function createAuthController(db) {
       });
     }
 
-    const row = db
-      .prepare("SELECT password_hash FROM profiles WHERE id = ?")
-      .get(req.user.id);
+    const row = await db.get(
+      "SELECT password_hash FROM profiles WHERE id = ?",
+      req.user.id
+    );
 
     if (!row || !verifyPassword(currentPassword, row.password_hash)) {
       return res.status(401).json({ error: "Current password is incorrect." });
     }
 
     const nextHash = hashPassword(newPassword);
-    db.prepare(
+    await db.run(
       `UPDATE profiles
-       SET password_hash = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = ?`
-    ).run(nextHash, req.user.id);
+       SET password_hash = ?, updated_at = ?
+       WHERE id = ?`,
+      nextHash,
+      new Date().toISOString(),
+      req.user.id
+    );
 
     return res.status(200).json({ message: "Password updated successfully." });
   }

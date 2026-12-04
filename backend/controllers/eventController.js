@@ -1,6 +1,5 @@
 /**
  * Admin Event & Attendance Session Controller (Phase 9).
- * Accessible to role='admin' and role='super_admin'.
  */
 
 const crypto = require("node:crypto");
@@ -9,24 +8,20 @@ const { writeAuditLog } = require("./superAdminController");
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function createEventController(db) {
-  function listEvents(_req, res) {
-    const events = db
-      .prepare(
-        `SELECT e.*, p.email AS created_by_email
-         FROM events e
-         LEFT JOIN profiles p ON p.id = e.created_by
-         ORDER BY e.start_date DESC, e.created_at DESC`
-      )
-      .all();
+  async function listEvents(_req, res) {
+    const events = await db.all(
+      `SELECT e.*, p.email AS created_by_email
+       FROM events e
+       LEFT JOIN profiles p ON p.id = e.created_by
+       ORDER BY e.start_date DESC, e.created_at DESC`
+    );
 
-    const sessions = db
-      .prepare(
-        `SELECT s.*, p.email AS created_by_email
-         FROM attendance_sessions s
-         LEFT JOIN profiles p ON p.id = s.created_by
-         ORDER BY s.session_date ASC, s.created_at ASC`
-      )
-      .all();
+    const sessions = await db.all(
+      `SELECT s.*, p.email AS created_by_email
+       FROM attendance_sessions s
+       LEFT JOIN profiles p ON p.id = s.created_by
+       ORDER BY s.session_date ASC, s.created_at ASC`
+    );
 
     const sessionsByEvent = new Map();
     for (const s of sessions) {
@@ -44,7 +39,7 @@ function createEventController(db) {
     });
   }
 
-  function createEvent(req, res) {
+  async function createEvent(req, res) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const eventName = typeof body.event_name === "string" ? body.event_name.trim() : "";
     const location = typeof body.location === "string" ? body.location.trim() : "";
@@ -73,51 +68,44 @@ function createEventController(db) {
     }
 
     const id = crypto.randomUUID();
-    db.exec("BEGIN");
     try {
-      db.prepare(
-        `INSERT INTO events (
-          id, event_name, location, start_date, end_date,
-          default_particulars, default_on_duty_wording, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        id,
-        eventName,
-        location,
-        startDate,
-        endDate,
-        defaultParticulars,
-        defaultOnDutyWording,
-        req.user.id
-      );
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO events (
+            id, event_name, location, start_date, end_date,
+            default_particulars, default_on_duty_wording, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          id,
+          eventName,
+          location,
+          startDate,
+          endDate,
+          defaultParticulars,
+          defaultOnDutyWording,
+          req.user.id
+        );
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action: "create_event",
-        targetTable: "events",
-        targetId: id,
-        reason: `Created event: ${eventName}`,
-        details: { event_name: eventName, location, start_date: startDate, end_date: endDate },
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action: "create_event",
+          targetTable: "events",
+          targetId: id,
+          reason: `Created event: ${eventName}`,
+          details: { event_name: eventName, location, start_date: startDate, end_date: endDate },
+        });
       });
-
-      db.exec("COMMIT");
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to create event." });
     }
 
-    const created = db.prepare("SELECT * FROM events WHERE id = ?").get(id);
+    const created = await db.get("SELECT * FROM events WHERE id = ?", id);
     return res.status(201).json({
       message: "Event created successfully.",
       event: { ...created, sessions: [] },
     });
   }
 
-  function createSession(req, res) {
+  async function createSession(req, res) {
     const eventId = req.params.id;
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const sessionName =
@@ -127,7 +115,7 @@ function createEventController(db) {
     const sessionStatus =
       typeof body.session_status === "string" ? body.session_status.trim() : "scheduled";
 
-    const ev = db.prepare("SELECT * FROM events WHERE id = ?").get(eventId);
+    const ev = await db.get("SELECT * FROM events WHERE id = ?", eventId);
     if (!ev) {
       return res.status(404).json({ error: "Event not found." });
     }
@@ -138,20 +126,23 @@ function createEventController(db) {
     if (!DATE_RE.test(sessionDate)) {
       return res.status(400).json({ error: "session_date must be YYYY-MM-DD." });
     }
-    if (sessionDate < ev.start_date || sessionDate > ev.end_date) {
+    const evStart = String(ev.start_date).slice(0, 10);
+    const evEnd = String(ev.end_date).slice(0, 10);
+    if (sessionDate < evStart || sessionDate > evEnd) {
       return res.status(400).json({
-        error: `session_date must be between ${ev.start_date} and ${ev.end_date}.`,
+        error: `session_date must be between ${evStart} and ${evEnd}.`,
       });
     }
     if (!["scheduled", "open", "closed"].includes(sessionStatus)) {
       return res.status(400).json({ error: "Invalid session_status." });
     }
 
-    const dup = db
-      .prepare(
-        "SELECT id FROM attendance_sessions WHERE event_id = ? AND lower(session_name) = ? AND session_date = ?"
-      )
-      .get(eventId, sessionName.toLowerCase(), sessionDate);
+    const dup = await db.get(
+      "SELECT id FROM attendance_sessions WHERE event_id = ? AND lower(session_name) = ? AND session_date = ?",
+      eventId,
+      sessionName.toLowerCase(),
+      sessionDate
+    );
     if (dup) {
       return res.status(409).json({
         error: "A session with that name and date already exists for this event.",
@@ -159,44 +150,44 @@ function createEventController(db) {
     }
 
     const id = crypto.randomUUID();
-    db.exec("BEGIN");
     try {
-      db.prepare(
-        `INSERT INTO attendance_sessions (
-          id, event_id, session_name, session_date, session_status, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?)`
-      ).run(id, eventId, sessionName, sessionDate, sessionStatus, req.user.id);
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO attendance_sessions (
+            id, event_id, session_name, session_date, session_status, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+          id,
+          eventId,
+          sessionName,
+          sessionDate,
+          sessionStatus,
+          req.user.id
+        );
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action: "create_session",
-        targetTable: "attendance_sessions",
-        targetId: id,
-        reason: `Created session ${sessionName} (${sessionDate})`,
-        details: { event_id: eventId, session_name: sessionName, session_date: sessionDate },
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action: "create_session",
+          targetTable: "attendance_sessions",
+          targetId: id,
+          reason: `Created session ${sessionName} (${sessionDate})`,
+          details: { event_id: eventId, session_name: sessionName, session_date: sessionDate },
+        });
       });
-
-      db.exec("COMMIT");
     } catch (err) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
-      if (String(err.message).includes("UNIQUE")) {
+      if (err.code === "23505" || String(err.message).includes("UNIQUE")) {
         return res.status(409).json({ error: "Duplicate session for event and date." });
       }
       return res.status(500).json({ error: "Failed to create session." });
     }
 
-    const created = db.prepare("SELECT * FROM attendance_sessions WHERE id = ?").get(id);
+    const created = await db.get("SELECT * FROM attendance_sessions WHERE id = ?", id);
     return res.status(201).json({
       message: "Attendance session created.",
       session: created,
     });
   }
 
-  function updateSessionStatus(req, res) {
+  async function updateSessionStatus(req, res) {
     const sessionId = req.params.id;
     const status =
       req.body && typeof req.body.session_status === "string"
@@ -209,37 +200,35 @@ function createEventController(db) {
       });
     }
 
-    const existing = db
-      .prepare("SELECT * FROM attendance_sessions WHERE id = ?")
-      .get(sessionId);
+    const existing = await db.get(
+      "SELECT * FROM attendance_sessions WHERE id = ?",
+      sessionId
+    );
     if (!existing) {
       return res.status(404).json({ error: "Attendance session not found." });
     }
 
-    db.exec("BEGIN");
     try {
-      db.prepare(
-        `UPDATE attendance_sessions
-         SET session_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ?`
-      ).run(status, sessionId);
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `UPDATE attendance_sessions
+           SET session_status = ?, updated_at = ?
+           WHERE id = ?`,
+          status,
+          new Date().toISOString(),
+          sessionId
+        );
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action: "update_session_status",
-        targetTable: "attendance_sessions",
-        targetId: sessionId,
-        reason: `Changed session status from ${existing.session_status} to ${status}`,
-        details: { previous: existing.session_status, next: status },
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action: "update_session_status",
+          targetTable: "attendance_sessions",
+          targetId: sessionId,
+          reason: `Changed session status from ${existing.session_status} to ${status}`,
+          details: { previous: existing.session_status, next: status },
+        });
       });
-
-      db.exec("COMMIT");
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to update session status." });
     }
 

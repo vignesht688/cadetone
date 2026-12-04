@@ -3,6 +3,7 @@
  * Accepts a database instance so server.js and tests can share identical routing.
  */
 
+const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
 const cors = require("cors");
@@ -14,19 +15,36 @@ const { createFaceRouter } = require("./routes/faceRoutes");
 const { createAdminRouter } = require("./routes/adminRoutes");
 const { createSuperAdminRouter } = require("./routes/superAdminRoutes");
 
+function parseAllowedOrigins() {
+  const raw = process.env.FRONTEND_ORIGIN;
+  if (!raw) return true;
+  const list = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (list.length === 0) return true;
+  if (list.length === 1) return list[0];
+  return (origin, callback) => {
+    if (!origin || list.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error("Not allowed by CORS"));
+  };
+}
+
 function createApp(db, options = {}) {
   const app = express();
+  app.set("trust proxy", 1);
 
   app.use(
     helmet({
-      contentSecurityPolicy: false, // Allow Bootstrap CDN in localhost frontend during dev
+      contentSecurityPolicy: false, // Allow Bootstrap & CDN assets
     })
   );
 
-  const allowedOrigin = process.env.FRONTEND_ORIGIN || true;
   app.use(
     cors({
-      origin: allowedOrigin,
+      origin: parseAllowedOrigins(),
       credentials: true,
     })
   );
@@ -40,6 +58,13 @@ function createApp(db, options = {}) {
       mode: process.env.DB_MODE || "local",
     });
   });
+  app.get("/api/health", (_req, res) => {
+    res.status(200).json({
+      status: "ok",
+      service: "ncc-od-backend",
+      mode: process.env.DB_MODE || "local",
+    });
+  });
 
   app.use("/api/auth", createAuthRouter(db, options));
   app.use("/api/cadets", createCadetRouter(db));
@@ -47,18 +72,38 @@ function createApp(db, options = {}) {
   app.use("/api/admin", createAdminRouter(db, options));
   app.use("/api/super-admin", createSuperAdminRouter(db));
 
-  // Serve local face-api and bootstrap assets offline/on localhost
-  const faceApiDir = path.dirname(require.resolve("@vladmandic/face-api/package.json"));
-  app.use("/vendor/face-api", express.static(faceApiDir));
-  const bootstrapDistDir = path.join(path.dirname(require.resolve("bootstrap/package.json")), "dist");
-  app.use("/vendor/bootstrap", express.static(bootstrapDistDir));
+  // Serve local face-api, bootstrap, and frontend assets when running locally
+  try {
+    const faceApiDir = path.dirname(require.resolve("@vladmandic/face-api/package.json"));
+    app.use("/vendor/face-api", express.static(faceApiDir));
+  } catch {
+    // Omitted in serverless API-only builds
+  }
+  try {
+    const bootstrapDistDir = path.join(path.dirname(require.resolve("bootstrap/package.json")), "dist");
+    app.use("/vendor/bootstrap", express.static(bootstrapDistDir));
+  } catch {
+    // Omitted in serverless API-only builds
+  }
 
-  // Serve frontend statically on localhost for convenient single-origin local testing
   const frontendDir = path.resolve(__dirname, "..", "frontend");
-  app.use(express.static(frontendDir));
+  if (fs.existsSync(frontendDir)) {
+    app.use(express.static(frontendDir));
+  }
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found" });
+  });
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    if (err && err.message === "Not allowed by CORS") {
+      return res.status(403).json({ error: "Origin not allowed by CORS" });
+    }
+    console.error("Unhandled Express error:", err);
+    return res.status(err?.statusCode || 500).json({
+      error: "Internal server error",
+    });
   });
 
   return app;

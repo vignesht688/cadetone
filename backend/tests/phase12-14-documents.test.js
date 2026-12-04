@@ -39,7 +39,7 @@ function startTestServer() {
 }
 
 async function seedFixture(ctx) {
-  provisionSuperAdmin(ctx.db, {
+  await provisionSuperAdmin(ctx.db, {
     email: "super@srcas.ac.in",
     password: "SuperPassword#2026",
   });

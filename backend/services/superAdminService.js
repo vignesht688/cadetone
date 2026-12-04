@@ -11,10 +11,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /**
  * Provisions the initial Super Admin account in the database.
  * Fails if any Super Admin already exists or if the email is already registered.
- * @param {import("node:sqlite").DatabaseSync} db
+ * @param {object} db
  * @param {{ email: string, password: string }} input
  */
-function provisionSuperAdmin(db, input) {
+async function provisionSuperAdmin(db, input) {
   const email = typeof input?.email === "string" ? input.email.trim().toLowerCase() : "";
   const password = typeof input?.password === "string" ? input.password : "";
 
@@ -25,16 +25,17 @@ function provisionSuperAdmin(db, input) {
     throw new Error("Super Admin password must be at least 10 characters.");
   }
 
-  const existingSuper = db
-    .prepare("SELECT id, email FROM profiles WHERE role = 'super_admin' LIMIT 1")
-    .get();
+  const existingSuper = await db.get(
+    "SELECT id, email FROM profiles WHERE role = 'super_admin' LIMIT 1"
+  );
   if (existingSuper) {
     throw new Error("A Super Admin already exists; duplicate provisioning is blocked.");
   }
 
-  const existingEmail = db
-    .prepare("SELECT id FROM profiles WHERE lower(email) = ? LIMIT 1")
-    .get(email);
+  const existingEmail = await db.get(
+    "SELECT id FROM profiles WHERE lower(email) = ? LIMIT 1",
+    email
+  );
   if (existingEmail) {
     throw new Error("Email already exists in profiles; cannot escalate an existing account.");
   }
@@ -43,29 +44,27 @@ function provisionSuperAdmin(db, input) {
   const auditId = crypto.randomUUID();
   const passwordHash = hashPassword(password);
 
-  db.exec("BEGIN");
-  try {
-    db.prepare(
+  await db.transaction(async (tx) => {
+    await tx.run(
       `INSERT INTO profiles (
         id, email, password_hash, role, account_status, email_verified
-      ) VALUES (?, ?, ?, 'super_admin', 'active', 1)`
-    ).run(profileId, email, passwordHash);
+      ) VALUES (?, ?, ?, 'super_admin', 'active', ?)`,
+      profileId,
+      email,
+      passwordHash,
+      tx.b(true)
+    );
 
-    db.prepare(
+    await tx.run(
       `INSERT INTO admin_activity_logs (
         id, actor_id, action, target_table, target_id, reason, details
-      ) VALUES (?, ?, 'provision_super_admin', 'profiles', ?, 'Initial secure Super Admin setup', ?)`
-    ).run(auditId, profileId, profileId, JSON.stringify({ email }));
-
-    db.exec("COMMIT");
-  } catch (err) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // ignore rollback error
-    }
-    throw err;
-  }
+      ) VALUES (?, ?, 'provision_super_admin', 'profiles', ?, 'Initial secure Super Admin setup', ?)`,
+      auditId,
+      profileId,
+      profileId,
+      JSON.stringify({ email })
+    );
+  });
 
   return { id: profileId, email, role: "super_admin", account_status: "active" };
 }

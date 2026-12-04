@@ -1,8 +1,7 @@
 /**
- * CLI script to securely provision the first Super Admin locally.
+ * CLI script to securely provision the first Super Admin (local or Supabase DB).
  * Usage:
  *   node scripts/seed-super-admin.js --email superadmin@srcas.ac.in --password "YourStrongPassword!"
- * Or set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD in environment variables.
  */
 
 const path = require("node:path");
@@ -20,24 +19,26 @@ function parseArgs(argv) {
   return out;
 }
 
-const args = parseArgs(process.argv.slice(2));
-const email = args.email || process.env.SUPER_ADMIN_EMAIL || "";
-const password = args.password || process.env.SUPER_ADMIN_PASSWORD || "";
+(async () => {
+  const args = parseArgs(process.argv.slice(2));
+  const email = args.email || process.env.SUPER_ADMIN_EMAIL || "";
+  const password = args.password || process.env.SUPER_ADMIN_PASSWORD || "";
 
-if (!email || !password) {
-  console.error(
-    'Provide --email and --password (or SUPER_ADMIN_EMAIL & SUPER_ADMIN_PASSWORD env vars).'
-  );
-  process.exit(1);
-}
+  if (!email || !password) {
+    console.error(
+      "Provide --email and --password (or SUPER_ADMIN_EMAIL & SUPER_ADMIN_PASSWORD env vars)."
+    );
+    process.exit(1);
+  }
 
-const db = getDb();
-try {
-  const created = provisionSuperAdmin(db, { email, password });
-  console.log("Super Admin provisioned:", created);
-} catch (err) {
-  console.error("Provisioning failed:", err.message);
-  process.exit(1);
-} finally {
-  db.close();
-}
+  const db = getDb();
+  try {
+    const created = await provisionSuperAdmin(db, { email, password });
+    console.log("Super Admin provisioned:", created);
+  } catch (err) {
+    console.error("Provisioning failed:", err.message);
+    process.exitCode = 1;
+  } finally {
+    await db.close();
+  }
+})();

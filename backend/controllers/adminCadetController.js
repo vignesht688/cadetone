@@ -1,7 +1,6 @@
 /**
  * Admin Cadet Management Controller (Phase 8).
  * Accessible to role='admin' and role='super_admin'.
- * All approvals, rejections, corrections, and face resets are recorded in admin_activity_logs.
  */
 
 const { writeAuditLog } = require("./superAdminController");
@@ -11,40 +10,36 @@ const ALLOWED_SHIFTS = new Set(["I", "II", "Shift I", "Shift II"]);
 const ALLOWED_YEARS = new Set(["I", "II", "III", "1", "2", "3"]);
 
 function createAdminCadetController(db) {
-  function getOverview(_req, res) {
-    const cadets = db
-      .prepare(
-        `SELECT
-           COUNT(*) AS total_cadets,
-           SUM(CASE WHEN c.approval_status = 'pending' THEN 1 ELSE 0 END) AS pending_cadets,
-           SUM(CASE WHEN c.approval_status = 'approved' THEN 1 ELSE 0 END) AS approved_cadets,
-           SUM(CASE WHEN c.approval_status = 'rejected' THEN 1 ELSE 0 END) AS rejected_cadets
-         FROM cadets c
-         JOIN profiles p ON p.id = c.profile_id
-         WHERE p.account_status <> 'deactivated'`
-      )
-      .get();
+  async function getOverview(_req, res) {
+    const cadets = await db.get(
+      `SELECT
+         COUNT(*) AS total_cadets,
+         SUM(CASE WHEN c.approval_status = 'pending' THEN 1 ELSE 0 END) AS pending_cadets,
+         SUM(CASE WHEN c.approval_status = 'approved' THEN 1 ELSE 0 END) AS approved_cadets,
+         SUM(CASE WHEN c.approval_status = 'rejected' THEN 1 ELSE 0 END) AS rejected_cadets
+       FROM cadets c
+       JOIN profiles p ON p.id = c.profile_id
+       WHERE p.account_status <> 'deactivated'`
+    );
 
-    const faces = db
-      .prepare(
-        "SELECT COUNT(*) AS enrolled_faces FROM face_data WHERE status = 'active'"
-      )
-      .get();
-    const events = db.prepare("SELECT COUNT(*) AS total_events FROM events").get();
+    const faces = await db.get(
+      "SELECT COUNT(*) AS enrolled_faces FROM face_data WHERE status = 'active'"
+    );
+    const events = await db.get("SELECT COUNT(*) AS total_events FROM events");
 
     return res.status(200).json({
       overview: {
-        total_cadets: cadets?.total_cadets || 0,
-        pending_cadets: cadets?.pending_cadets || 0,
-        approved_cadets: cadets?.approved_cadets || 0,
-        rejected_cadets: cadets?.rejected_cadets || 0,
-        enrolled_faces: faces?.enrolled_faces || 0,
-        total_events: events?.total_events || 0,
+        total_cadets: Number(cadets?.total_cadets) || 0,
+        pending_cadets: Number(cadets?.pending_cadets) || 0,
+        approved_cadets: Number(cadets?.approved_cadets) || 0,
+        rejected_cadets: Number(cadets?.rejected_cadets) || 0,
+        enrolled_faces: Number(faces?.enrolled_faces) || 0,
+        total_events: Number(events?.total_events) || 0,
       },
     });
   }
 
-  function listCadets(req, res) {
+  async function listCadets(req, res) {
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
     const department =
       typeof req.query.department === "string" ? req.query.department.trim() : "";
@@ -59,9 +54,7 @@ function createAdminCadetController(db) {
     const params = [];
 
     if (q) {
-      where.push(
-        "(c.full_name LIKE ? OR c.register_number LIKE ? OR p.email LIKE ?)"
-      );
+      where.push("(c.full_name LIKE ? OR c.register_number LIKE ? OR p.email LIKE ?)");
       const pattern = `%${q}%`;
       params.push(pattern, pattern.toUpperCase(), pattern.toLowerCase());
     }
@@ -84,33 +77,32 @@ function createAdminCadetController(db) {
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
 
-    const rows = db
-      .prepare(
-        `SELECT
-           c.id,
-           c.profile_id,
-           c.full_name,
-           c.register_number,
-           c.department,
-           c.shift,
-           c.year,
-           c.approval_status,
-           c.approved_at,
-           c.created_at,
-           p.email,
-           p.account_status,
-           p.email_verified,
-           f.status AS face_status,
-           f.sample_count AS face_sample_count
-         FROM cadets c
-         JOIN profiles p ON p.id = c.profile_id
-         LEFT JOIN face_data f ON f.cadet_id = c.id AND f.status <> 'deleted'
-         ${whereClause}
-         ORDER BY
-           CASE WHEN c.approval_status = 'pending' THEN 0 ELSE 1 END,
-           c.created_at DESC`
-      )
-      .all(...params);
+    const rows = await db.all(
+      `SELECT
+         c.id,
+         c.profile_id,
+         c.full_name,
+         c.register_number,
+         c.department,
+         c.shift,
+         c.year,
+         c.approval_status,
+         c.approved_at,
+         c.created_at,
+         p.email,
+         p.account_status,
+         p.email_verified,
+         f.status AS face_status,
+         f.sample_count AS face_sample_count
+       FROM cadets c
+       JOIN profiles p ON p.id = c.profile_id
+       LEFT JOIN face_data f ON f.cadet_id = c.id AND f.status <> 'deleted'
+       ${whereClause}
+       ORDER BY
+         CASE WHEN c.approval_status = 'pending' THEN 0 ELSE 1 END,
+         c.created_at DESC`,
+      ...params
+    );
 
     return res.status(200).json({
       cadets: rows.map((r) => ({
@@ -122,7 +114,7 @@ function createAdminCadetController(db) {
         shift: r.shift,
         year: r.year,
         email: r.email,
-        email_verified: r.email_verified === 1,
+        email_verified: db.isTrue(r.email_verified),
         account_status: r.account_status,
         approval_status: r.approval_status,
         approved_at: r.approved_at,
@@ -133,19 +125,18 @@ function createAdminCadetController(db) {
     });
   }
 
-  function updateCadet(req, res) {
+  async function updateCadet(req, res) {
     const cadetId = req.params.id;
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
 
-    const existing = db
-      .prepare(
-        `SELECT c.*, p.email, p.email_verified, p.account_status
-         FROM cadets c
-         JOIN profiles p ON p.id = c.profile_id
-         WHERE c.id = ?`
-      )
-      .get(cadetId);
+    const existing = await db.get(
+      `SELECT c.*, p.email, p.email_verified, p.account_status
+       FROM cadets c
+       JOIN profiles p ON p.id = c.profile_id
+       WHERE c.id = ?`,
+      cadetId
+    );
 
     if (!existing) {
       return res.status(404).json({ error: "Cadet not found." });
@@ -192,7 +183,8 @@ function createAdminCadetController(db) {
       });
     }
 
-    if (nextApproval === "approved" && existing.email_verified !== 1) {
+    const emailVerified = db.isTrue(existing.email_verified);
+    if (nextApproval === "approved" && !emailVerified) {
       return res.status(400).json({
         error: "Cadet email must be verified before approval.",
       });
@@ -212,90 +204,90 @@ function createAdminCadetController(db) {
     }
 
     if (nextRegNo !== existing.register_number) {
-      const dup = db
-        .prepare("SELECT id FROM cadets WHERE upper(register_number) = ? AND id <> ?")
-        .get(nextRegNo, cadetId);
+      const dup = await db.get(
+        "SELECT id FROM cadets WHERE upper(register_number) = ? AND id <> ?",
+        nextRegNo,
+        cadetId
+      );
       if (dup) {
         return res.status(409).json({ error: "Another cadet already uses that register number." });
       }
     }
 
+    const nowIso = new Date().toISOString();
     const approvedBy =
       nextApproval === "approved" ? req.user.id : existing.approved_by;
     const approvedAt =
       nextApproval === "approved"
-        ? new Date().toISOString()
+        ? nowIso
         : nextApproval === "pending"
         ? null
         : existing.approved_at;
 
     let nextProfileStatus = existing.account_status;
-    if (nextApproval === "approved" && existing.email_verified === 1) {
+    if (nextApproval === "approved" && emailVerified) {
       nextProfileStatus = "active";
     } else if (nextApproval === "rejected") {
       nextProfileStatus = "suspended";
-    } else if (nextApproval === "pending" && existing.email_verified === 1) {
+    } else if (nextApproval === "pending" && emailVerified) {
       nextProfileStatus = "pending_approval";
     }
 
-    db.exec("BEGIN");
     try {
-      db.prepare(
-        `UPDATE cadets
-         SET full_name = ?,
-             register_number = ?,
-             department = ?,
-             shift = ?,
-             year = ?,
-             approval_status = ?,
-             approved_by = ?,
-             approved_at = ?,
-             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ?`
-      ).run(
-        nextFullName,
-        nextRegNo,
-        nextDept,
-        nextShift,
-        nextYear,
-        nextApproval,
-        approvedBy,
-        approvedAt,
-        cadetId
-      );
+      await db.transaction(async (tx) => {
+        await tx.run(
+          `UPDATE cadets
+           SET full_name = ?,
+               register_number = ?,
+               department = ?,
+               shift = ?,
+               year = ?,
+               approval_status = ?,
+               approved_by = ?,
+               approved_at = ?,
+               updated_at = ?
+           WHERE id = ?`,
+          nextFullName,
+          nextRegNo,
+          nextDept,
+          nextShift,
+          nextYear,
+          nextApproval,
+          approvedBy,
+          approvedAt,
+          nowIso,
+          cadetId
+        );
 
-      if (nextProfileStatus !== existing.account_status) {
-        db.prepare(
-          `UPDATE profiles
-           SET account_status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ?`
-        ).run(nextProfileStatus, existing.profile_id);
-      }
+        if (nextProfileStatus !== existing.account_status) {
+          await tx.run(
+            `UPDATE profiles
+             SET account_status = ?, updated_at = ?
+             WHERE id = ?`,
+            nextProfileStatus,
+            nowIso,
+            existing.profile_id
+          );
+        }
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action:
-          nextApproval !== existing.approval_status && !detailsChanged
-            ? `cadet_${nextApproval}`
-            : "update_cadet_details",
-        targetTable: "cadets",
-        targetId: cadetId,
-        reason: reason || `Approval status set to ${nextApproval}`,
-        details: {
-          register_number: nextRegNo,
-          previous_approval: existing.approval_status,
-          next_approval: nextApproval,
-          details_changed: detailsChanged,
-        },
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action:
+            nextApproval !== existing.approval_status && !detailsChanged
+              ? `cadet_${nextApproval}`
+              : "update_cadet_details",
+          targetTable: "cadets",
+          targetId: cadetId,
+          reason: reason || `Approval status set to ${nextApproval}`,
+          details: {
+            register_number: nextRegNo,
+            previous_approval: existing.approval_status,
+            next_approval: nextApproval,
+            details_changed: detailsChanged,
+          },
+        });
       });
-
-      db.exec("COMMIT");
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to update cadet." });
     }
 
@@ -314,7 +306,7 @@ function createAdminCadetController(db) {
     });
   }
 
-  function manageFaceStatus(req, res) {
+  async function manageFaceStatus(req, res) {
     const cadetId = req.params.id;
     const action =
       req.body && typeof req.body.action === "string" ? req.body.action.trim() : "";
@@ -328,49 +320,46 @@ function createAdminCadetController(db) {
       return res.status(400).json({ error: "A reason is required for face data changes." });
     }
 
-    const faceRow = db
-      .prepare("SELECT id FROM face_data WHERE cadet_id = ?")
-      .get(cadetId);
+    const faceRow = await db.get(
+      "SELECT id FROM face_data WHERE cadet_id = ?",
+      cadetId
+    );
 
     if (!faceRow) {
       return res.status(404).json({ error: "No face enrollment record found for this cadet." });
     }
 
-    db.exec("BEGIN");
+    const nowIso = new Date().toISOString();
     try {
-      if (action === "deleted") {
-        db.prepare(
-          `UPDATE face_data
-           SET status = 'deleted',
-               embedding_encrypted = '',
-               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ?`
-        ).run(faceRow.id);
-      } else {
-        db.prepare(
-          `UPDATE face_data
-           SET status = 're_enroll_required',
-               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ?`
-        ).run(faceRow.id);
-      }
+      await db.transaction(async (tx) => {
+        if (action === "deleted") {
+          await tx.run(
+            `UPDATE face_data
+             SET status = 'deleted', embedding_encrypted = '', updated_at = ?
+             WHERE id = ?`,
+            nowIso,
+            faceRow.id
+          );
+        } else {
+          await tx.run(
+            `UPDATE face_data
+             SET status = 're_enroll_required', updated_at = ?
+             WHERE id = ?`,
+            nowIso,
+            faceRow.id
+          );
+        }
 
-      writeAuditLog(db, {
-        actorId: req.user.id,
-        action: `face_${action}`,
-        targetTable: "face_data",
-        targetId: faceRow.id,
-        reason,
-        details: { cadet_id: cadetId },
+        await writeAuditLog(tx, {
+          actorId: req.user.id,
+          action: `face_${action}`,
+          targetTable: "face_data",
+          targetId: faceRow.id,
+          reason,
+          details: { cadet_id: cadetId },
+        });
       });
-
-      db.exec("COMMIT");
     } catch {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // ignore
-      }
       return res.status(500).json({ error: "Failed to update face enrollment status." });
     }
 

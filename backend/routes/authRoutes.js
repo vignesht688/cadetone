@@ -4,6 +4,7 @@
 
 const express = require("express");
 const rateLimit = require("express-rate-limit");
+const { asyncHandler } = require("../utils/asyncHandler");
 const { createAuthController } = require("../controllers/authController");
 const { createAuthMiddleware } = require("../middleware/authMiddleware");
 
@@ -20,14 +21,14 @@ function createAuthRouter(db, options = {}) {
     message: { error: "Too many requests. Please try again later." },
   });
 
-  router.post("/register", authLimiter, controller.registerCadet);
-  router.post("/login", authLimiter, controller.login);
-  router.get("/verify-email", authLimiter, controller.verifyEmail);
-  router.post("/verify-email", authLimiter, controller.verifyEmail);
-  router.post("/resend-verification", authLimiter, controller.resendVerification);
-  router.get("/me", requireAuth, controller.getMe);
-  router.patch("/profile-emoji", requireAuth, controller.updateProfileEmoji);
-  router.patch("/change-password", requireAuth, controller.changePassword);
+  router.post("/register", authLimiter, asyncHandler(controller.registerCadet));
+  router.post("/login", authLimiter, asyncHandler(controller.login));
+  router.get("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
+  router.post("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
+  router.post("/resend-verification", authLimiter, asyncHandler(controller.resendVerification));
+  router.get("/me", asyncHandler(requireAuth), asyncHandler(controller.getMe));
+  router.patch("/profile-emoji", asyncHandler(requireAuth), asyncHandler(controller.updateProfileEmoji));
+  router.patch("/change-password", asyncHandler(requireAuth), asyncHandler(controller.changePassword));
 
   return router;
 }
