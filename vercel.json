@@ -4,6 +4,15 @@
   "buildCommand": "node scripts/prepare-frontend.js",
   "outputDirectory": "frontend",
   "cleanUrls": false,
+  "functions": {
+    "api/[...path].js": {
+      "maxDuration": 30,
+      "excludeFiles": "{frontend/**,backend/data/**,backend/storage/**,backend/tests/**,backend/node_modules/@vladmandic/**,backend/node_modules/bootstrap/**,face-service/**,netlify/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/health", "destination": "/api/health" }
+  ],
   "headers": [
     {
       "source": "/vendor/face-api/model/(.*)",
