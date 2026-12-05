@@ -99,6 +99,9 @@ function createDocumentController(db, options = {}) {
     if (cadetIds.length === 0) {
       return res.status(400).json({ error: "Select at least one approved cadet." });
     }
+    if (cadetIds.length > 500) {
+      return res.status(400).json({ error: "Cannot include more than 500 cadets in a single OD form." });
+    }
 
     const ev = await db.get("SELECT * FROM events WHERE id = ?", eventId);
     if (!ev) {

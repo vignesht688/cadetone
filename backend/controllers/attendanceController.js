@@ -155,43 +155,53 @@ function createAttendanceController(db) {
       ALLOWED_METHODS.has(body.verification_method.trim())
         ? body.verification_method.trim()
         : "manual_verification";
-    const confidence =
-      typeof body.match_confidence === "number" ? body.match_confidence : null;
+    const rawConfidence = body.match_confidence;
+    let confidence = null;
+    if (rawConfidence !== undefined && rawConfidence !== null) {
+      if (typeof rawConfidence !== "number" || !Number.isFinite(rawConfidence) || rawConfidence < 0 || rawConfidence > 1) {
+        return res.status(400).json({ error: "match_confidence must be a number between 0 and 1." });
+      }
+      confidence = Number(rawConfidence.toFixed(4));
+    }
 
     const check = await validateEligibility(sessionId, cadetId);
     if (check.error) {
       return res.status(check.status).json({ error: check.error });
     }
 
-    const existingSignIn = await db.get(
-      "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1",
-      sessionId,
-      cadetId
-    );
-
-    if (existingSignIn) {
-      return res.status(409).json({
-        error: "Duplicate sign-in blocked: cadet is already signed in for this session.",
-        existing_log: existingSignIn,
-      });
-    }
-
     const logId = crypto.randomUUID();
     const recordedAt = new Date().toISOString();
 
-    await db.run(
-      `INSERT INTO attendance_logs (
-        id, cadet_id, session_id, action, recorded_at,
-        verification_method, match_confidence, recorded_by
-      ) VALUES (?, ?, ?, 'sign_in', ?, ?, ?, ?)`,
-      logId,
-      cadetId,
-      sessionId,
-      recordedAt,
-      method,
-      confidence,
-      req.user.id
-    );
+    const duplicate = await db.transaction(async (tx) => {
+      const existingSignIn = await tx.get(
+        "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1",
+        sessionId,
+        cadetId
+      );
+      if (existingSignIn) return existingSignIn;
+
+      await tx.run(
+        `INSERT INTO attendance_logs (
+          id, cadet_id, session_id, action, recorded_at,
+          verification_method, match_confidence, recorded_by
+        ) VALUES (?, ?, ?, 'sign_in', ?, ?, ?, ?)`,
+        logId,
+        cadetId,
+        sessionId,
+        recordedAt,
+        method,
+        confidence,
+        req.user.id
+      );
+      return null;
+    });
+
+    if (duplicate) {
+      return res.status(409).json({
+        error: "Duplicate sign-in blocked: cadet is already signed in for this session.",
+        existing_log: duplicate,
+      });
+    }
 
     return res.status(201).json({
       message: `Sign-in recorded for ${check.cadet.register_number}.`,
@@ -217,55 +227,68 @@ function createAttendanceController(db) {
       ALLOWED_METHODS.has(body.verification_method.trim())
         ? body.verification_method.trim()
         : "manual_verification";
-    const confidence =
-      typeof body.match_confidence === "number" ? body.match_confidence : null;
+    const rawConfidence = body.match_confidence;
+    let confidence = null;
+    if (rawConfidence !== undefined && rawConfidence !== null) {
+      if (typeof rawConfidence !== "number" || !Number.isFinite(rawConfidence) || rawConfidence < 0 || rawConfidence > 1) {
+        return res.status(400).json({ error: "match_confidence must be a number between 0 and 1." });
+      }
+      confidence = Number(rawConfidence.toFixed(4));
+    }
 
     const check = await validateEligibility(sessionId, cadetId);
     if (check.error) {
       return res.status(check.status).json({ error: check.error });
     }
 
-    const existingSignIn = await db.get(
-      "SELECT id FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1",
-      sessionId,
-      cadetId
-    );
-
-    if (!existingSignIn) {
-      return res.status(400).json({
-        error: "Sign-out blocked: cadet has not signed in for this session.",
-      });
-    }
-
-    const existingSignOut = await db.get(
-      "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_out' LIMIT 1",
-      sessionId,
-      cadetId
-    );
-
-    if (existingSignOut) {
-      return res.status(409).json({
-        error: "Duplicate sign-out blocked: cadet is already signed out for this session.",
-        existing_log: existingSignOut,
-      });
-    }
-
     const logId = crypto.randomUUID();
     const recordedAt = new Date().toISOString();
 
-    await db.run(
-      `INSERT INTO attendance_logs (
-        id, cadet_id, session_id, action, recorded_at,
-        verification_method, match_confidence, recorded_by
-      ) VALUES (?, ?, ?, 'sign_out', ?, ?, ?, ?)`,
-      logId,
-      cadetId,
-      sessionId,
-      recordedAt,
-      method,
-      confidence,
-      req.user.id
-    );
+    const outcome = await db.transaction(async (tx) => {
+      const existingSignIn = await tx.get(
+        "SELECT id FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_in' LIMIT 1",
+        sessionId,
+        cadetId
+      );
+      if (!existingSignIn) {
+        return { errorStatus: 400, error: "Sign-out blocked: cadet has not signed in for this session." };
+      }
+
+      const existingSignOut = await tx.get(
+        "SELECT id, recorded_at FROM attendance_logs WHERE session_id = ? AND cadet_id = ? AND action = 'sign_out' LIMIT 1",
+        sessionId,
+        cadetId
+      );
+      if (existingSignOut) {
+        return {
+          errorStatus: 409,
+          error: "Duplicate sign-out blocked: cadet is already signed out for this session.",
+          existing_log: existingSignOut,
+        };
+      }
+
+      await tx.run(
+        `INSERT INTO attendance_logs (
+          id, cadet_id, session_id, action, recorded_at,
+          verification_method, match_confidence, recorded_by
+        ) VALUES (?, ?, ?, 'sign_out', ?, ?, ?, ?)`,
+        logId,
+        cadetId,
+        sessionId,
+        recordedAt,
+        method,
+        confidence,
+        req.user.id
+      );
+      return { ok: true };
+    });
+
+    if (outcome.error) {
+      return res.status(outcome.errorStatus).json({
+        error: outcome.error,
+        ...(outcome.existing_log ? { existing_log: outcome.existing_log } : {}),
+      });
+    }
 
     return res.status(201).json({
       message: `Sign-out recorded for ${check.cadet.register_number}.`,

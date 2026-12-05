@@ -54,13 +54,15 @@ function createAdminCadetController(db) {
     const params = [];
 
     if (q) {
-      where.push("(c.full_name LIKE ? OR c.register_number LIKE ? OR p.email LIKE ?)");
-      const pattern = `%${q}%`;
-      params.push(pattern, pattern.toUpperCase(), pattern.toLowerCase());
+      const escaped = q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      where.push("(lower(c.full_name) LIKE ? ESCAPE '\\' OR c.register_number LIKE ? ESCAPE '\\' OR lower(p.email) LIKE ? ESCAPE '\\')");
+      const pattern = `%${escaped.toLowerCase()}%`;
+      params.push(pattern, `%${escaped.toUpperCase()}%`, pattern);
     }
     if (department) {
-      where.push("lower(c.department) LIKE ?");
-      params.push(`%${department.toLowerCase()}%`);
+      const escapedDept = department.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      where.push("lower(c.department) LIKE ? ESCAPE '\\'");
+      params.push(`%${escapedDept.toLowerCase()}%`);
     }
     if (year) {
       where.push("c.year = ?");

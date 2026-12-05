@@ -214,13 +214,17 @@ function createSuperAdminController(db) {
     );
 
     return res.status(200).json({
-      logs: logs.map((row) => ({
-        ...row,
-        details:
-          typeof row.details === "string" && row.details
-            ? JSON.parse(row.details)
-            : row.details || null,
-      })),
+      logs: logs.map((row) => {
+        let details = row.details || null;
+        if (typeof row.details === "string" && row.details) {
+          try {
+            details = JSON.parse(row.details);
+          } catch {
+            details = null;
+          }
+        }
+        return { ...row, details };
+      }),
     });
   }
 
@@ -235,9 +239,10 @@ function createSuperAdminController(db) {
     const params = [];
 
     if (q) {
-      where.push("(c.full_name LIKE ? OR c.register_number LIKE ? OR p.email LIKE ?)");
-      const pattern = `%${q}%`;
-      params.push(pattern, pattern.toUpperCase(), pattern.toLowerCase());
+      const escaped = q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      where.push("(lower(c.full_name) LIKE ? ESCAPE '\\' OR c.register_number LIKE ? ESCAPE '\\' OR lower(p.email) LIKE ? ESCAPE '\\')");
+      const pattern = `%${escaped.toLowerCase()}%`;
+      params.push(pattern, `%${escaped.toUpperCase()}%`, pattern);
     }
     if (approvalStatus) {
       where.push("c.approval_status = ?");

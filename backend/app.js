@@ -8,6 +8,7 @@ const path = require("node:path");
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
 
 const { createAuthRouter } = require("./routes/authRoutes");
 const { createCadetRouter } = require("./routes/cadetRoutes");
@@ -69,7 +70,21 @@ function createApp(db, options = {}) {
 
   app.use(
     helmet({
-      contentSecurityPolicy: false, // Allow Bootstrap & CDN assets
+      frameguard: { action: "deny" },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
+          styleSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
+          fontSrc: ["'self'", "https://cdnjs.cloudflare.com", "data:"],
+          imgSrc: ["'self'", "data:", "blob:"],
+          connectSrc: ["'self'", "http://localhost:5000", "http://127.0.0.1:5000"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+        },
+      },
     })
   );
 
@@ -81,6 +96,15 @@ function createApp(db, options = {}) {
   );
 
   app.use(express.json({ limit: "2mb" }));
+
+  const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: options.apiRateLimitMax || 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Too many API requests. Please try again later." },
+  });
+  app.use("/api", apiLimiter);
 
   app.get("/health", (_req, res) => {
     res.status(200).json({

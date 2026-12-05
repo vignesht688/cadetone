@@ -35,7 +35,7 @@ const ALLOWED_EMOJIS = [
 ];
 
 function buildDevVerificationPreview(req, rawToken) {
-  if (process.env.NODE_ENV === "production") return undefined;
+  if (process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL)) return undefined;
   const host = req.get("host") || `localhost:${process.env.PORT || 5000}`;
   const protocol = req.protocol || "http";
   return {
@@ -223,14 +223,10 @@ function createAuthController(db) {
       email
     );
 
-    if (!profile) {
+    if (!profile || db.isTrue(profile.email_verified)) {
       return res.status(200).json({
         message: "If an unverified account exists for that email, a verification link was issued.",
       });
-    }
-
-    if (db.isTrue(profile.email_verified)) {
-      return res.status(400).json({ error: "Email is already verified." });
     }
 
     const { rawToken, tokenHash } = createVerificationToken();

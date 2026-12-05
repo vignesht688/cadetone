@@ -34,9 +34,9 @@ function createAuthRouter(db, options = {}) {
   router.get("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
   router.post("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
   router.post("/resend-verification", authLimiter, asyncHandler(controller.resendVerification));
-  router.get("/me", asyncHandler(requireAuth), asyncHandler(controller.getMe));
-  router.patch("/profile-emoji", asyncHandler(requireAuth), asyncHandler(controller.updateProfileEmoji));
-  router.patch("/change-password", asyncHandler(requireAuth), asyncHandler(controller.changePassword));
+  router.get("/me", authLimiter, asyncHandler(requireAuth), asyncHandler(controller.getMe));
+  router.patch("/profile-emoji", authLimiter, asyncHandler(requireAuth), asyncHandler(controller.updateProfileEmoji));
+  router.patch("/change-password", loginLimiter, asyncHandler(requireAuth), asyncHandler(controller.changePassword));
 
   return router;
 }

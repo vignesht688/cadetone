@@ -318,3 +318,104 @@ test("Phase 15: rejects alg:none JWTs, blocks untrusted CORS in prod, and requir
     else process.env.FRONTEND_ORIGIN = prevOrigin;
   }
 });
+
+test("Phase 15: prevents email enumeration, hides Vercel tokens, validates bounds, and sets security headers", async () => {
+  const ctx = await startTestServer();
+  const prevVercel = process.env.VERCEL;
+  try {
+    await provisionSuperAdmin(ctx.db, {
+      email: "super@srcas.ac.in",
+      password: "SuperPassword#2026",
+    });
+    const superAuth = await (
+      await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "super@srcas.ac.in", password: "SuperPassword#2026" }),
+      })
+    ).json();
+
+    // Resend verification returns identical 200 message for missing & verified emails
+    const missingRes = await fetch(`${ctx.baseUrl}/api/auth/resend-verification`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "nobody@srcas.ac.in" }),
+    });
+    const verifiedRes = await fetch(`${ctx.baseUrl}/api/auth/resend-verification`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "super@srcas.ac.in" }),
+    });
+    assert.equal(missingRes.status, 200);
+    assert.equal(verifiedRes.status, 200);
+    assert.deepEqual(await missingRes.json(), await verifiedRes.json());
+
+    // VERCEL=1 hides dev_verification token in registration response
+    process.env.VERCEL = "1";
+    const regVercel = await fetch(`${ctx.baseUrl}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: "Cadet Vercel",
+        register_number: "24VCL001",
+        department: "BSc CS",
+        shift: "I",
+        year: "I",
+        email: "vcl001@srcas.ac.in",
+        password: "Password1234",
+      }),
+    });
+    assert.equal(regVercel.status, 201);
+    const regVercelJson = await regVercel.json();
+    assert.equal(regVercelJson.dev_verification, undefined);
+    delete process.env.VERCEL;
+
+    // Security headers present on responses
+    const healthRes = await fetch(`${ctx.baseUrl}/api/health`);
+    assert.equal(healthRes.headers.get("x-frame-options"), "DENY");
+    assert.equal(healthRes.headers.get("x-content-type-options"), "nosniff");
+    assert.ok(healthRes.headers.get("content-security-policy"));
+
+    // Invalid document ID rejected with 400
+    const badDoc = await fetch(`${ctx.baseUrl}/api/admin/documents/download/od/not-a-uuid/pdf`, {
+      headers: { Authorization: `Bearer ${superAuth.token}` },
+    });
+    assert.equal(badDoc.status, 400);
+
+    // Out-of-range match_confidence rejected with 400
+    const badConf = await fetch(`${ctx.baseUrl}/api/admin/attendance/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+      body: JSON.stringify({
+        session_id: "00000000-0000-0000-0000-000000000000",
+        cadet_id: "00000000-0000-0000-0000-000000000000",
+        match_confidence: 99,
+      }),
+    });
+    assert.equal(badConf.status, 400);
+
+    // Oversized cadet_ids list rejected with 400
+    const tooMany = await fetch(`${ctx.baseUrl}/api/admin/od/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+      body: JSON.stringify({
+        event_id: "00000000-0000-0000-0000-000000000000",
+        cadet_ids: Array.from({ length: 501 }, (_, i) => `id-${i}`),
+      }),
+    });
+    assert.equal(tooMany.status, 400);
+
+    // LIKE wildcard search '%' does not match all rows when no '%' exists in names
+    const wildcardRes = await fetch(
+      `${ctx.baseUrl}/api/super-admin/cadets?q=${encodeURIComponent("%")}`,
+      { headers: { Authorization: `Bearer ${superAuth.token}` } }
+    );
+    assert.equal(wildcardRes.status, 200);
+    const wildcardJson = await wildcardRes.json();
+    assert.equal(wildcardJson.cadets.length, 0);
+  } finally {
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+    await ctx.close();
+  }
+});
