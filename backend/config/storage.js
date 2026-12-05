@@ -69,6 +69,9 @@ async function saveDocument(bucket, filename, content, rootDir = STORAGE_ROOT) {
   if (!baseName || baseName !== filename || filename.includes("..")) {
     throw new Error("Unsafe storage filename");
   }
+  if (!baseName.endsWith(".pdf") && !baseName.endsWith(".docx") && !baseName.endsWith(".txt")) {
+    throw new Error("Unsupported document extension");
+  }
   const key = `${bucket}/${baseName}`;
 
   if (isSupabaseStorageMode() && !rootDirOverrideUsed(rootDir)) {

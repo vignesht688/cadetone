@@ -17,15 +17,46 @@ const { createSuperAdminRouter } = require("./routes/superAdminRoutes");
 
 function parseAllowedOrigins() {
   const raw = process.env.FRONTEND_ORIGIN;
-  if (!raw) return true;
   const list = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (list.length === 0) return true;
-  if (list.length === 1) return list[0];
+    ? raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  if (list.length > 0) {
+    return (origin, callback) => {
+      if (!origin || list.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Not allowed by CORS"));
+    };
+  }
+
+  const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+  if (isProd) {
+    const vercelOrigins = new Set(
+      [
+        process.env.VERCEL_URL,
+        process.env.VERCEL_PROJECT_PRODUCTION_URL,
+        process.env.VERCEL_BRANCH_URL,
+      ]
+        .filter(Boolean)
+        .map((host) => (host.startsWith("http") ? host : `https://${host}`))
+    );
+    return (origin, callback) => {
+      if (!origin || vercelOrigins.has(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Not allowed by CORS"));
+    };
+  }
+
   return (origin, callback) => {
-    if (!origin || list.includes(origin)) {
+    if (
+      !origin ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    ) {
       return callback(null, true);
     }
     return callback(new Error("Not allowed by CORS"));

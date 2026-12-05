@@ -54,8 +54,21 @@ function hashToken(rawToken) {
   return crypto.createHash("sha256").update(String(rawToken)).digest("hex");
 }
 
+function isProductionEnv() {
+  return process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+}
+
 function getJwtSecret() {
-  return process.env.JWT_SECRET || "local-dev-only-secret-change-me";
+  const secret = (process.env.JWT_SECRET || "").trim();
+  const isWeak =
+    !secret ||
+    secret.length < 32 ||
+    secret.startsWith("change-this") ||
+    secret === "local-dev-only-secret-change-me";
+  if (isProductionEnv() && isWeak) {
+    throw new Error("A strong JWT_SECRET (at least 32 characters) must be configured in production.");
+  }
+  return secret || "local-dev-only-secret-change-me";
 }
 
 function base64UrlEncode(input) {
@@ -105,6 +118,16 @@ function verifyAuthToken(token) {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [headerB64, payloadB64, sigB64] = parts;
+
+  try {
+    const header = JSON.parse(base64UrlDecode(headerB64));
+    if (!header || header.alg !== "HS256" || (header.typ && header.typ !== "JWT")) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
   const signingInput = `${headerB64}.${payloadB64}`;
   const expectedSig = crypto
     .createHmac("sha256", getJwtSecret())
@@ -122,7 +145,15 @@ function verifyAuthToken(token) {
   try {
     const payload = JSON.parse(base64UrlDecode(payloadB64));
     const now = Math.floor(Date.now() / 1000);
-    if (typeof payload.exp !== "number" || payload.exp < now) return null;
+    if (
+      !payload ||
+      typeof payload.sub !== "string" ||
+      !payload.sub ||
+      typeof payload.exp !== "number" ||
+      payload.exp <= now
+    ) {
+      return null;
+    }
     return payload;
   } catch {
     return null;
@@ -136,4 +167,5 @@ module.exports = {
   hashToken,
   signAuthToken,
   verifyAuthToken,
+  getJwtSecret,
 };

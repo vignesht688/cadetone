@@ -247,6 +247,16 @@ test("Super Admin only: remove cadet permanently or deactivate if attendance log
     });
     const aJson = await regA.json();
 
+    // Super Admin list includes face_status ("not_enrolled" before enrollment)
+    const listBefore = await fetch(`${ctx.baseUrl}/api/super-admin/cadets`, {
+      headers: { Authorization: `Bearer ${superAuth.token}` },
+    });
+    assert.equal(listBefore.status, 200);
+    const listBeforeJson = await listBefore.json();
+    assert.equal(listBeforeJson.cadets.length, 1);
+    assert.equal(listBeforeJson.cadets[0].face_status, "not_enrolled");
+    assert.equal(listBeforeJson.cadets[0].face_sample_count, 0);
+
     // Regular admin CANNOT remove cadet (403)
     const adminDelTry = await fetch(`${ctx.baseUrl}/api/super-admin/cadets/${aJson.cadet.id}`, {
       method: "DELETE",

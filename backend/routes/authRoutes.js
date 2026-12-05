@@ -21,8 +21,16 @@ function createAuthRouter(db, options = {}) {
     message: { error: "Too many requests. Please try again later." },
   });
 
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: options.rateLimitMax || 15,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Too many login attempts. Please try again later." },
+  });
+
   router.post("/register", authLimiter, asyncHandler(controller.registerCadet));
-  router.post("/login", authLimiter, asyncHandler(controller.login));
+  router.post("/login", loginLimiter, asyncHandler(controller.login));
   router.get("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
   router.post("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
   router.post("/resend-verification", authLimiter, asyncHandler(controller.resendVerification));

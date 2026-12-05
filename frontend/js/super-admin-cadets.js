@@ -131,7 +131,7 @@
     if (list.length === 0) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 7;
+      td.colSpan = 8;
       td.className = "text-center text-muted py-4";
       td.textContent = "No cadets found.";
       tr.appendChild(td);
@@ -171,6 +171,12 @@
       stBadge.textContent = `${c.approval_status.toUpperCase()} (${c.account_status})`;
       tdStatus.appendChild(stBadge);
       tr.appendChild(tdStatus);
+
+      const tdFace = document.createElement("td");
+      tdFace.appendChild(
+        window.AuthSession.createFaceBadge(c.face_status, c.face_sample_count)
+      );
+      tr.appendChild(tdFace);
 
       const tdAct = document.createElement("td");
       tdAct.className = "text-nowrap";

@@ -5,13 +5,14 @@
   "outputDirectory": "frontend",
   "cleanUrls": false,
   "functions": {
-    "api/[...path].js": {
+    "api/index.js": {
       "maxDuration": 30,
       "excludeFiles": "{frontend/**,backend/data/**,backend/storage/**,backend/tests/**,backend/node_modules/@vladmandic/**,backend/node_modules/bootstrap/**,face-service/**,netlify/**}"
     }
   },
   "rewrites": [
-    { "source": "/health", "destination": "/api/health" }
+    { "source": "/health", "destination": "/api/index?__path=health" },
+    { "source": "/api/(.*)", "destination": "/api/index?__path=$1" }
   ],
   "headers": [
     {

@@ -9,6 +9,7 @@ const { createDatabase } = require("../config/db");
 const { createApp } = require("../app");
 const { provisionSuperAdmin } = require("../services/superAdminService");
 const { generateOdDocx, generateOdPdf } = require("../document-generator/odGenerator");
+const { verifyAuthToken, getJwtSecret } = require("../utils/security");
 
 function startTestServer(options = {}) {
   const db = createDatabase(":memory:");
@@ -274,4 +275,46 @@ test("Phase 15: multi-page OD generation handles 35 cadets cleanly in DOCX and P
   assert.ok(docxBuf.length > 5000);
   assert.equal(pdfBuf.subarray(0, 5).toString("utf8"), "%PDF-");
   assert.ok(pdfBuf.length > 3000);
+});
+
+test("Phase 15: rejects alg:none JWTs, blocks untrusted CORS in prod, and requires strong prod secrets", async () => {
+  const b64url = (obj) =>
+    Buffer.from(JSON.stringify(obj))
+      .toString("base64")
+      .replace(/=/g, "")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
+  const algNoneToken = `${b64url({ alg: "none", typ: "JWT" })}.${b64url({
+    sub: "fake-id",
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  })}.`;
+  assert.equal(verifyAuthToken(algNoneToken), null);
+
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevJwt = process.env.JWT_SECRET;
+  const prevOrigin = process.env.FRONTEND_ORIGIN;
+  try {
+    process.env.NODE_ENV = "production";
+    process.env.JWT_SECRET = "weak";
+    assert.throws(() => getJwtSecret(), /strong JWT_SECRET/);
+
+    process.env.JWT_SECRET = "a".repeat(64);
+    delete process.env.FRONTEND_ORIGIN;
+    const ctx = await startTestServer();
+    try {
+      const evilRes = await fetch(`${ctx.baseUrl}/api/health`, {
+        headers: { Origin: "https://evil.example" },
+      });
+      assert.equal(evilRes.status, 403);
+    } finally {
+      await ctx.close();
+    }
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevJwt === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwt;
+    if (prevOrigin === undefined) delete process.env.FRONTEND_ORIGIN;
+    else process.env.FRONTEND_ORIGIN = prevOrigin;
+  }
 });

@@ -257,9 +257,12 @@ function createSuperAdminController(db) {
          c.approval_status,
          p.email,
          p.email_verified,
-         p.account_status
+         p.account_status,
+         f.status AS face_status,
+         f.sample_count AS face_sample_count
        FROM cadets c
        JOIN profiles p ON p.id = c.profile_id
+       LEFT JOIN face_data f ON f.cadet_id = c.id AND f.status <> 'deleted'
        ${whereSql}
        ORDER BY CASE WHEN c.approval_status = 'pending' THEN 0 ELSE 1 END, c.created_at DESC`,
       ...params
@@ -269,6 +272,8 @@ function createSuperAdminController(db) {
       cadets: rows.map((r) => ({
         ...r,
         email_verified: db.isTrue(r.email_verified),
+        face_status: r.face_status || "not_enrolled",
+        face_sample_count: r.face_sample_count || 0,
       })),
     });
   }

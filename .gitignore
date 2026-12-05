@@ -9,8 +9,8 @@ env/
 
 # Environment & Secrets (never commit secrets or model keys)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.pem
 *.key
 
@@ -22,7 +22,9 @@ backend/data/
 backend/storage/*
 !backend/storage/.gitkeep
 *.db
+*.db-*
 *.sqlite
+*.sqlite-*
 *.docx
 *.pdf
 !NCC_OD_Generator_Complete_Project_Blueprint.pdf

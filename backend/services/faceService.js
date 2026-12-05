@@ -13,8 +13,23 @@ const ENROLL_MIN_COSINE = 0.85;
 const VERIFY_MAX_DISTANCE = 0.48;
 
 function getEncryptionKey() {
+  const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+  const explicitKey = (process.env.FACE_ENCRYPTION_KEY || "").trim();
+  if (isProd) {
+    const isWeak =
+      !explicitKey ||
+      explicitKey.length < 32 ||
+      explicitKey.startsWith("change-this") ||
+      explicitKey === "local-dev-face-encryption-secret";
+    if (isWeak) {
+      throw new Error(
+        "A strong FACE_ENCRYPTION_KEY (at least 32 characters) must be configured in production."
+      );
+    }
+    return crypto.createHash("sha256").update(explicitKey).digest();
+  }
   const secret =
-    process.env.FACE_ENCRYPTION_KEY ||
+    explicitKey ||
     process.env.JWT_SECRET ||
     "local-dev-face-encryption-secret";
   return crypto.createHash("sha256").update(String(secret)).digest();

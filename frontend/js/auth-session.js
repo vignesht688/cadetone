@@ -384,6 +384,21 @@ window.AuthSession = {
       })
       .catch(() => {});
   },
+
+  createFaceBadge(faceStatus, sampleCount = 0) {
+    const badge = document.createElement("span");
+    if (faceStatus === "active") {
+      badge.className = "badge text-bg-success";
+      badge.textContent = sampleCount > 0 ? `Enrolled (${sampleCount})` : "Enrolled";
+    } else if (faceStatus === "re_enroll_required") {
+      badge.className = "badge text-bg-warning";
+      badge.textContent = "Re-enroll Required";
+    } else {
+      badge.className = "badge text-bg-secondary";
+      badge.textContent = "Not Enrolled";
+    }
+    return badge;
+  },
 };
 
 document.addEventListener("DOMContentLoaded", () => {

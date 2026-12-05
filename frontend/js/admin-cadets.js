@@ -135,7 +135,9 @@
       tr.appendChild(tdApproval);
 
       const tdFace = document.createElement("td");
-      tdFace.textContent = c.face_status;
+      tdFace.appendChild(
+        window.AuthSession.createFaceBadge(c.face_status, c.face_sample_count)
+      );
       tr.appendChild(tdFace);
 
       const tdAct = document.createElement("td");

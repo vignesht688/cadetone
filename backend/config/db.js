@@ -55,6 +55,18 @@ function createDatabase(dbPath) {
 
 let sharedDb = null;
 
+function normalizePostgresConnectionString(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    // pg >= 8.13 treats sslmode=require as verify-full, which rejects Supabase pooler certs
+    // unless sslmode is omitted when passing explicit ssl: { rejectUnauthorized: false }.
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 /**
  * Returns the singleton database client based on DB_MODE ("local" or "supabase").
  */
@@ -63,16 +75,20 @@ function getDb() {
 
   const mode = (process.env.DB_MODE || "local").toLowerCase();
   if (mode === "supabase") {
-    const connectionString =
-      process.env.SUPABASE_DB_URL || process.env.DATABASE_URL || "";
-    if (!connectionString) {
+    const rawConnectionString =
+      process.env.SUPABASE_DB_URL ||
+      process.env.DATABASE_URL ||
+      process.env.POSTGRES_URL ||
+      process.env.POSTGRES_PRISMA_URL ||
+      "";
+    if (!rawConnectionString) {
       throw new Error(
-        "SUPABASE_DB_URL (or DATABASE_URL) must be set when DB_MODE=supabase."
+        "SUPABASE_DB_URL (or DATABASE_URL / POSTGRES_URL) must be set when DB_MODE=supabase."
       );
     }
     const { Pool } = require("pg");
     const pool = new Pool({
-      connectionString,
+      connectionString: normalizePostgresConnectionString(rawConnectionString),
       ssl: { rejectUnauthorized: false },
       max: 5,
       idleTimeoutMillis: 25000,
