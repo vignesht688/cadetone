@@ -114,16 +114,71 @@ window.FaceHelper = (() => {
       return { ok: false, reason: "Too much glare/backlight. Adjust lighting." };
     }
 
+    const ptDist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const eyeAspectRatio = (eye) => {
+      if (!eye || eye.length < 6) return 0.3;
+      const v1 = ptDist(eye[1], eye[5]);
+      const v2 = ptDist(eye[2], eye[4]);
+      const h = ptDist(eye[0], eye[3]) || 1;
+      return (v1 + v2) / (2 * h);
+    };
+    const leftEye = det.landmarks.getLeftEye();
+    const rightEye = det.landmarks.getRightEye();
+    const nose = det.landmarks.getNose();
+    const noseTip = nose[3] || nose[0];
+    const ear = (eyeAspectRatio(leftEye) + eyeAspectRatio(rightEye)) / 2;
+    const noseNormX = (noseTip.x - box.x) / (box.width || 1);
+    const noseNormY = (noseTip.y - box.y) / (box.height || 1);
+
     return {
       ok: true,
       score: Number(det.detection.score.toFixed(3)),
       brightness: Math.round(brightness),
       embedding: Array.from(det.descriptor),
+      liveness: {
+        ear: Number(ear.toFixed(4)),
+        noseX: Number(noseNormX.toFixed(4)),
+        noseY: Number(noseNormY.toFixed(4)),
+      },
+    };
+  }
+
+  function checkLivenessVariation(samples) {
+    if (!Array.isArray(samples) || samples.length < 2) {
+      return { ok: false, reason: "Capture at least 2 live frames." };
+    }
+    let minEar = Infinity;
+    let maxEar = -Infinity;
+    let minNoseX = Infinity;
+    let maxNoseX = -Infinity;
+    let minNoseY = Infinity;
+    let maxNoseY = -Infinity;
+
+    for (const s of samples) {
+      const m = s?.liveness;
+      if (!m) continue;
+      if (m.ear < minEar) minEar = m.ear;
+      if (m.ear > maxEar) maxEar = m.ear;
+      if (m.noseX < minNoseX) minNoseX = m.noseX;
+      if (m.noseX > maxNoseX) maxNoseX = m.noseX;
+      if (m.noseY < minNoseY) minNoseY = m.noseY;
+      if (m.noseY > maxNoseY) maxNoseY = m.noseY;
+    }
+
+    const earDelta = maxEar - minEar;
+    const poseDelta = Math.hypot(maxNoseX - minNoseX, maxNoseY - minNoseY);
+    if (earDelta >= 0.015 || poseDelta >= 0.012) {
+      return { ok: true, earDelta, poseDelta };
+    }
+    return {
+      ok: false,
+      reason: "Liveness check failed: please blink or slightly turn your head during capture.",
     };
   }
 
   return {
     ensureModelsLoaded,
     captureValidatedSample,
+    checkLivenessVariation,
   };
 })();

@@ -10,6 +10,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 
+const { isProductionEnv } = require("./utils/security");
 const { createAuthRouter } = require("./routes/authRoutes");
 const { createCadetRouter } = require("./routes/cadetRoutes");
 const { createFaceRouter } = require("./routes/faceRoutes");
@@ -34,8 +35,7 @@ function parseAllowedOrigins() {
     };
   }
 
-  const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
-  if (isProd) {
+  if (isProductionEnv()) {
     const vercelOrigins = new Set(
       [
         process.env.VERCEL_URL,
@@ -68,6 +68,10 @@ function createApp(db, options = {}) {
   const app = express();
   app.set("trust proxy", 1);
 
+  const connectSrc = isProductionEnv()
+    ? ["'self'"]
+    : ["'self'", "http://localhost:5000", "http://127.0.0.1:5000"];
+
   app.use(
     helmet({
       frameguard: { action: "deny" },
@@ -78,7 +82,7 @@ function createApp(db, options = {}) {
           styleSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
           fontSrc: ["'self'", "https://cdnjs.cloudflare.com", "data:"],
           imgSrc: ["'self'", "data:", "blob:"],
-          connectSrc: ["'self'", "http://localhost:5000", "http://127.0.0.1:5000"],
+          connectSrc,
           objectSrc: ["'none'"],
           frameAncestors: ["'none'"],
           baseUri: ["'self'"],
@@ -95,7 +99,7 @@ function createApp(db, options = {}) {
     })
   );
 
-  app.use(express.json({ limit: "2mb" }));
+  app.use(express.json({ limit: "100kb" }));
 
   const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -114,14 +118,12 @@ function createApp(db, options = {}) {
     res.status(200).json({
       status: "ok",
       service: "ncc-od-backend",
-      mode: process.env.DB_MODE || "local",
     });
   });
   app.get("/api/health", (_req, res) => {
     res.status(200).json({
       status: "ok",
       service: "ncc-od-backend",
-      mode: process.env.DB_MODE || "local",
     });
   });
 
@@ -131,10 +133,11 @@ function createApp(db, options = {}) {
   app.use("/api/admin", createAdminRouter(db, options));
   app.use("/api/super-admin", createSuperAdminRouter(db));
 
-  // Serve local face-api, bootstrap, and frontend assets when running locally
+  // Serve only required local face-api dist & model assets (not full package source/README)
   try {
     const faceApiDir = path.dirname(require.resolve("@vladmandic/face-api/package.json"));
-    app.use("/vendor/face-api", express.static(faceApiDir));
+    app.use("/vendor/face-api/dist", express.static(path.join(faceApiDir, "dist")));
+    app.use("/vendor/face-api/model", express.static(path.join(faceApiDir, "model")));
   } catch {
     // Omitted in serverless API-only builds
   }
@@ -158,6 +161,12 @@ function createApp(db, options = {}) {
   app.use((err, _req, res, _next) => {
     if (err && err.message === "Not allowed by CORS") {
       return res.status(403).json({ error: "Origin not allowed by CORS" });
+    }
+    if (err && (err.type === "entity.parse.failed" || (err instanceof SyntaxError && err.status === 400))) {
+      return res.status(400).json({ error: "Invalid JSON request body." });
+    }
+    if (err && err.type === "entity.too.large") {
+      return res.status(413).json({ error: "Request body too large." });
     }
     console.error("Unhandled Express error:", err);
     return res.status(err?.statusCode || 500).json({

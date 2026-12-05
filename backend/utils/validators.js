@@ -2,7 +2,7 @@
  * Request validation and normalization helpers.
  */
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const { isValidEmail } = require("./security");
 const REGISTER_NO_RE = /^[A-Z0-9-]{4,30}$/;
 
 const ALLOWED_SHIFTS = new Set(["I", "II", "Shift I", "Shift II"]);
@@ -42,8 +42,8 @@ function validateRegistrationInput(body) {
   if (!ALLOWED_YEARS.has(year)) {
     errors.push("Year must be I, II, or III.");
   }
-  if (!EMAIL_RE.test(email) || email.length > 160) {
-    errors.push("A valid email address is required.");
+  if (!isValidEmail(email)) {
+    errors.push("A valid email address (max 160 characters) is required.");
   }
   if (password.length < 8 || password.length > 128) {
     errors.push("Password must be between 8 and 128 characters.");

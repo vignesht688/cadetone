@@ -7,8 +7,11 @@ const crypto = require("node:crypto");
 const {
   SESSION_COOKIE_NAME,
   CSRF_COOKIE_NAME,
-  hashPassword,
-  verifyPassword,
+  DUMMY_SCRYPT_HASH,
+  isValidEmail,
+  isProductionEnv,
+  hashPasswordAsync,
+  verifyPasswordAsync,
   createVerificationToken,
   hashToken,
   signAuthToken,
@@ -42,7 +45,7 @@ const ALLOWED_EMOJIS = [
 ];
 
 function buildDevVerificationPreview(req, rawToken) {
-  if (process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL)) return undefined;
+  if (isProductionEnv()) return undefined;
   const host = req.get("host") || `localhost:${process.env.PORT || 5000}`;
   const protocol = req.protocol || "http";
   return {
@@ -88,7 +91,7 @@ function createAuthController(db) {
 
     const profileId = crypto.randomUUID();
     const cadetId = crypto.randomUUID();
-    const passwordHash = hashPassword(password);
+    const passwordHash = await hashPasswordAsync(password);
     const { rawToken, tokenHash } = createVerificationToken();
     const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
 
@@ -221,8 +224,8 @@ function createAuthController(db) {
       req.body && typeof req.body.email === "string"
         ? req.body.email.trim().toLowerCase()
         : "";
-    if (!email) {
-      return res.status(400).json({ error: "Email is required." });
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: "A valid email address is required." });
     }
 
     const profile = await db.get(
@@ -269,8 +272,8 @@ function createAuthController(db) {
     const password =
       req.body && typeof req.body.password === "string" ? req.body.password : "";
 
-    if (!email || !password) {
-      return res.status(400).json({ error: "Email and password are required." });
+    if (!isValidEmail(email) || !password || password.length > 128) {
+      return res.status(400).json({ error: "Valid email and password are required." });
     }
 
     const profile = await db.get(
@@ -280,7 +283,11 @@ function createAuthController(db) {
       email
     );
 
-    if (!profile || !verifyPassword(password, profile.password_hash)) {
+    const passwordValid = profile
+      ? await verifyPasswordAsync(password, profile.password_hash)
+      : await verifyPasswordAsync(password, DUMMY_SCRYPT_HASH).then(() => false);
+
+    if (!profile || !passwordValid) {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
@@ -397,11 +404,11 @@ function createAuthController(db) {
       req.user.id
     );
 
-    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+    if (!row || !(await verifyPasswordAsync(currentPassword, row.password_hash))) {
       return res.status(401).json({ error: "Current password is incorrect." });
     }
 
-    const nextHash = hashPassword(newPassword);
+    const nextHash = await hashPasswordAsync(newPassword);
     const nextTokenVersion = Number(row.token_version || 1) + 1;
     await db.run(
       `UPDATE profiles

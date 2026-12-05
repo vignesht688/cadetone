@@ -9,7 +9,8 @@ const { createDatabase } = require("../config/db");
 const { createApp } = require("../app");
 const { provisionSuperAdmin } = require("../services/superAdminService");
 const { generateOdDocx, generateOdPdf } = require("../document-generator/odGenerator");
-const { verifyAuthToken, getJwtSecret } = require("../utils/security");
+const { verifyAuthToken, getJwtSecret, isValidEmail } = require("../utils/security");
+const { encryptEmbedding, decryptEmbedding } = require("../services/faceService");
 
 function startTestServer(options = {}) {
   const db = createDatabase(":memory:");
@@ -203,7 +204,11 @@ test("Phase 15: protects biometric/secret fields, blocks SQLi, and enforces rate
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${cadetAuth.token}` },
       body: JSON.stringify({
         consent_given: true,
-        embeddings: [makeVec(3.1), makeVec(3.1), makeVec(3.1)],
+        embeddings: [
+          makeVec(3.1).map((v, i) => v + (i === 0 ? 0.002 : 0)),
+          makeVec(3.1).map((v, i) => v + (i === 1 ? 0.002 : 0)),
+          makeVec(3.1).map((v, i) => v + (i === 2 ? -0.002 : 0)),
+        ],
       }),
     });
 
@@ -529,6 +534,236 @@ test("Phase 15: issues HttpOnly+SameSite cookies, enforces CSRF, sets no-store, 
     else process.env.NODE_ENV = prevProd;
     if (prevJwt === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = prevJwt;
+    await ctx.close();
+  }
+});
+
+test("Phase 15: resists ReDoS, fails closed without APP_ENV, handles malformed/oversized JSON, and hides face-api metadata", async () => {
+  const start = Date.now();
+  const adversarialEmail = `a@${"a.".repeat(500000)}!`;
+  assert.equal(isValidEmail(adversarialEmail), false);
+  assert.ok(Date.now() - start < 200, "Email validation must reject 1MB input in <200ms");
+
+  // Fail-closed check when NODE_ENV/APP_ENV/NODE_TEST_CONTEXT are all unset
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevAppEnv = process.env.APP_ENV;
+  const prevTestCtx = process.env.NODE_TEST_CONTEXT;
+  const prevJwt = process.env.JWT_SECRET;
+  try {
+    delete process.env.NODE_ENV;
+    delete process.env.APP_ENV;
+    delete process.env.NODE_TEST_CONTEXT;
+    process.env.JWT_SECRET = "short";
+    assert.throws(() => getJwtSecret(), /strong JWT_SECRET/);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevAppEnv === undefined) delete process.env.APP_ENV;
+    else process.env.APP_ENV = prevAppEnv;
+    if (prevTestCtx === undefined) delete process.env.NODE_TEST_CONTEXT;
+    else process.env.NODE_TEST_CONTEXT = prevTestCtx;
+    if (prevJwt === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwt;
+  }
+
+  const ctx = await startTestServer();
+  try {
+    // Malformed JSON returns 400 (not 500)
+    const badJsonRes = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not-valid-json",
+    });
+    assert.equal(badJsonRes.status, 400);
+
+    // Oversized JSON (>100kb) returns 413
+    const hugeRes = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "a@b.co", password: "x".repeat(120 * 1024) }),
+    });
+    assert.equal(hugeRes.status, 413);
+
+    // /vendor/face-api/package.json must NOT be served
+    const pkgRes = await fetch(`${ctx.baseUrl}/vendor/face-api/package.json`);
+    assert.equal(pkgRes.status, 404);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("Phase 15: enforces face ticket for face_match, blocks duplicate face enrollment, binds AAD, and expires retention", async () => {
+  const ctx = await startTestServer();
+  try {
+    await provisionSuperAdmin(ctx.db, {
+      email: "super@srcas.ac.in",
+      password: "SuperPassword#2026",
+    });
+    const superAuth = await (
+      await fetch(`${ctx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "super@srcas.ac.in", password: "SuperPassword#2026" }),
+      })
+    ).json();
+
+    const registerAndApprove = async (regNo, email) => {
+      const reg = await (
+        await fetch(`${ctx.baseUrl}/api/auth/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            full_name: `Cadet ${regNo}`,
+            register_number: regNo,
+            department: "BSc CS",
+            shift: "I",
+            year: "II",
+            email,
+            password: "Password1234",
+          }),
+        })
+      ).json();
+      await fetch(`${ctx.baseUrl}/api/auth/verify-email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: reg.dev_verification.token }),
+      });
+      await fetch(`${ctx.baseUrl}/api/admin/cadets/${reg.cadet.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+        body: JSON.stringify({ approval_status: "approved", reason: "OK" }),
+      });
+      const auth = await (
+        await fetch(`${ctx.baseUrl}/api/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password: "Password1234" }),
+        })
+      ).json();
+      return { cadetId: reg.cadet.id, token: auth.token };
+    };
+
+    const c1 = await registerAndApprove("24DUP001", "dup1@srcas.ac.in");
+    const c2 = await registerAndApprove("24DUP002", "dup2@srcas.ac.in");
+
+    // AAD binding prevents decrypting cadet1's template with cadet2's ID
+    const blob = encryptEmbedding(makeVec(4.2), c1.cadetId);
+    assert.throws(() => decryptEmbedding(blob, c2.cadetId));
+
+    const varied = (seed) => [
+      makeVec(seed).map((v, i) => v + (i === 0 ? 0.002 : 0)),
+      makeVec(seed).map((v, i) => v + (i === 1 ? 0.002 : 0)),
+      makeVec(seed).map((v, i) => v + (i === 2 ? -0.002 : 0)),
+    ];
+
+    // Identical replayed frames rejected (400)
+    const replayTry = await fetch(`${ctx.baseUrl}/api/face/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${c1.token}` },
+      body: JSON.stringify({
+        consent_given: true,
+        embeddings: [makeVec(4.2), makeVec(4.2), makeVec(4.2)],
+      }),
+    });
+    assert.equal(replayTry.status, 400);
+
+    // Cadet 1 enrolls face
+    const enroll1 = await fetch(`${ctx.baseUrl}/api/face/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${c1.token}` },
+      body: JSON.stringify({ consent_given: true, embeddings: varied(4.2) }),
+    });
+    assert.equal(enroll1.status, 201);
+
+    // Cadet 2 enrolling the same face is blocked (409 buddy-punching prevention)
+    const dupEnroll = await fetch(`${ctx.baseUrl}/api/face/enroll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${c2.token}` },
+      body: JSON.stringify({ consent_given: true, embeddings: varied(4.2) }),
+    });
+    assert.equal(dupEnroll.status, 409);
+
+    // Create event & open session
+    const ev = await (
+      await fetch(`${ctx.baseUrl}/api/admin/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+        body: JSON.stringify({
+          event_name: "Ticket Test",
+          location: "Ground",
+          start_date: "2026-12-10",
+          end_date: "2026-12-10",
+        }),
+      })
+    ).json();
+    const sess = await (
+      await fetch(`${ctx.baseUrl}/api/admin/events/${ev.event.id}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+        body: JSON.stringify({
+          session_name: "Morning",
+          session_date: "2026-12-10",
+          session_status: "open",
+        }),
+      })
+    ).json();
+
+    // Forged face_match without verification_ticket is rejected (403)
+    const forgedSignIn = await fetch(`${ctx.baseUrl}/api/admin/attendance/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+      body: JSON.stringify({
+        session_id: sess.session.id,
+        cadet_id: c1.cadetId,
+        verification_method: "face_match",
+        match_confidence: 0.99,
+      }),
+    });
+    assert.equal(forgedSignIn.status, 403);
+
+    // Real verifyFace issues ticket, and sign-in with that ticket succeeds (201)
+    const verifyRes = await (
+      await fetch(`${ctx.baseUrl}/api/admin/face/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+        body: JSON.stringify({ session_id: sess.session.id, embedding: makeVec(4.2) }),
+      })
+    ).json();
+    assert.equal(verifyRes.matched, true);
+    assert.ok(verifyRes.verification_ticket);
+
+    const validSignIn = await fetch(`${ctx.baseUrl}/api/admin/attendance/sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+      body: JSON.stringify({
+        session_id: sess.session.id,
+        cadet_id: c1.cadetId,
+        verification_method: "face_match",
+        verification_ticket: verifyRes.verification_ticket,
+      }),
+    });
+    assert.equal(validSignIn.status, 201);
+
+    // Expired biometric retention is purged and cannot match
+    await ctx.db.run(
+      "UPDATE face_data SET retention_expires_at = '2020-01-01T00:00:00.000Z' WHERE cadet_id = ?",
+      c1.cadetId
+    );
+    const afterExpiry = await (
+      await fetch(`${ctx.baseUrl}/api/admin/face/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${superAuth.token}` },
+        body: JSON.stringify({ session_id: sess.session.id, embedding: makeVec(4.2) }),
+      })
+    ).json();
+    assert.equal(afterExpiry.matched, false);
+    const purgedRow = await ctx.db.get(
+      "SELECT status, embedding_encrypted FROM face_data WHERE cadet_id = ?",
+      c1.cadetId
+    );
+    assert.equal(purgedRow.status, "re_enroll_required");
+    assert.equal(purgedRow.embedding_encrypted, "");
+  } finally {
     await ctx.close();
   }
 });

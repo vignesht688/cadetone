@@ -5,6 +5,7 @@
 const crypto = require("node:crypto");
 const {
   MODEL_VERSION,
+  ALLOWED_MODEL_VERSIONS,
   VERIFY_MAX_DISTANCE,
   normalizeEmbedding,
   buildConsistentCentroid,
@@ -12,10 +13,37 @@ const {
   decryptEmbedding,
   euclideanDistance,
   distanceToConfidence,
+  signFaceVerificationTicket,
 } = require("../services/faceService");
 const { writeAuditLog } = require("./superAdminController");
 
 const RETENTION_DAYS = 365;
+
+async function purgeExpiredFaceTemplates(db) {
+  const nowIso = new Date().toISOString();
+  const expiredRows = await db.all(
+    `SELECT id, cadet_id
+     FROM face_data
+     WHERE status = 'active'
+       AND retention_expires_at IS NOT NULL
+       AND retention_expires_at <= ?`,
+    nowIso
+  );
+  if (!expiredRows || expiredRows.length === 0) return 0;
+
+  await db.run(
+    `UPDATE face_data
+     SET status = 're_enroll_required',
+         embedding_encrypted = '',
+         updated_at = ?
+     WHERE status = 'active'
+       AND retention_expires_at IS NOT NULL
+       AND retention_expires_at <= ?`,
+    nowIso,
+    nowIso
+  );
+  return expiredRows.length;
+}
 
 function createFaceController(db) {
   async function enrollFace(req, res) {
@@ -26,6 +54,10 @@ function createFaceController(db) {
       typeof body.model_version === "string" && body.model_version.trim()
         ? body.model_version.trim()
         : MODEL_VERSION;
+
+    if (modelVersion.length > 50 || !ALLOWED_MODEL_VERSIONS.has(modelVersion)) {
+      return res.status(400).json({ error: "Unsupported face recognition model_version." });
+    }
 
     if (!consentGiven) {
       return res.status(400).json({
@@ -64,7 +96,32 @@ function createFaceController(db) {
       return res.status(400).json({ error: err.message });
     }
 
-    const encrypted = encryptEmbedding(centroid);
+    await purgeExpiredFaceTemplates(db);
+
+    const otherFaces = await db.all(
+      `SELECT f.cadet_id, f.embedding_encrypted
+       FROM face_data f
+       JOIN cadets c ON c.id = f.cadet_id
+       JOIN profiles p ON p.id = c.profile_id
+       WHERE f.cadet_id <> ?
+         AND f.status = 'active'
+         AND p.account_status = 'active'`,
+      cadet.id
+    );
+    for (const other of otherFaces) {
+      try {
+        const otherVec = decryptEmbedding(other.embedding_encrypted, other.cadet_id);
+        if (euclideanDistance(centroid, otherVec) <= VERIFY_MAX_DISTANCE) {
+          return res.status(409).json({
+            error: "This face matches an already enrolled cadet. Duplicate face enrollment is blocked.",
+          });
+        }
+      } catch {
+        // Ignore corrupted/unreadable legacy rows
+      }
+    }
+
+    const encrypted = encryptEmbedding(centroid, cadet.id);
     const nowIso = new Date().toISOString();
     const expiresIso = new Date(
       Date.now() + RETENTION_DAYS * 24 * 60 * 60 * 1000
@@ -171,11 +228,14 @@ function createFaceController(db) {
       }
     }
 
+    await purgeExpiredFaceTemplates(db);
+    const nowIso = new Date().toISOString();
     const enrolled = await db.all(
       `SELECT
          f.cadet_id,
          f.embedding_encrypted,
          f.model_version,
+         f.retention_expires_at,
          c.full_name,
          c.register_number,
          c.department,
@@ -186,7 +246,9 @@ function createFaceController(db) {
        JOIN profiles p ON p.id = c.profile_id
        WHERE f.status = 'active'
          AND c.approval_status = 'approved'
-         AND p.account_status = 'active'`
+         AND p.account_status = 'active'
+         AND (f.retention_expires_at IS NULL OR f.retention_expires_at > ?)`,
+      nowIso
     );
 
     if (enrolled.length === 0) {
@@ -203,7 +265,7 @@ function createFaceController(db) {
     for (const row of enrolled) {
       let storedVec;
       try {
-        storedVec = decryptEmbedding(row.embedding_encrypted);
+        storedVec = decryptEmbedding(row.embedding_encrypted, row.cadet_id);
       } catch {
         continue;
       }
@@ -244,6 +306,11 @@ function createFaceController(db) {
     }
 
     const confidence = distanceToConfidence(best.distance);
+    const verificationTicket = signFaceVerificationTicket({
+      cadetId: best.row.cadet_id,
+      sessionId: sessionId || null,
+      confidence,
+    });
     await writeAuditLog(db, {
       actorId: req.user.id,
       action: "face_verify_candidate",
@@ -262,6 +329,7 @@ function createFaceController(db) {
       matched: true,
       confidence,
       distance: Number(best.distance.toFixed(4)),
+      verification_ticket: verificationTicket,
       candidate: {
         cadet_id: best.row.cadet_id,
         full_name: best.row.full_name,
@@ -277,4 +345,4 @@ function createFaceController(db) {
   return { enrollFace, verifyFace };
 }
 
-module.exports = { createFaceController };
+module.exports = { createFaceController, purgeExpiredFaceTemplates };

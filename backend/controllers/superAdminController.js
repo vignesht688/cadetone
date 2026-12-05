@@ -4,9 +4,7 @@
  */
 
 const crypto = require("node:crypto");
-const { hashPassword } = require("../utils/security");
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const { hashPasswordAsync, isValidEmail } = require("../utils/security");
 
 async function writeAuditLog(db, { actorId, action, targetTable, targetId, reason, details }) {
   await db.run(
@@ -83,11 +81,11 @@ function createSuperAdminController(db) {
     const password =
       req.body && typeof req.body.password === "string" ? req.body.password : "";
 
-    if (!EMAIL_RE.test(email)) {
+    if (!isValidEmail(email)) {
       return res.status(400).json({ error: "A valid admin email is required." });
     }
-    if (password.length < 8 || password.length > 128) {
-      return res.status(400).json({ error: "Password must be between 8 and 128 characters." });
+    if (password.length < 10 || password.length > 128) {
+      return res.status(400).json({ error: "Password must be between 10 and 128 characters." });
     }
 
     const existing = await db.get(
@@ -99,7 +97,7 @@ function createSuperAdminController(db) {
     }
 
     const id = crypto.randomUUID();
-    const passwordHash = hashPassword(password);
+    const passwordHash = await hashPasswordAsync(password);
 
     try {
       await db.transaction(async (tx) => {
@@ -357,6 +355,11 @@ function createSuperAdminController(db) {
         } else {
           await tx.run("DELETE FROM profiles WHERE id = ?", existing.profile_id);
 
+          const regHash = crypto
+            .createHash("sha256")
+            .update(String(existing.register_number || ""))
+            .digest("hex")
+            .slice(0, 12);
           await writeAuditLog(tx, {
             actorId: req.user.id,
             action: "remove_cadet",
@@ -364,10 +367,7 @@ function createSuperAdminController(db) {
             targetId: cadetId,
             reason,
             details: {
-              full_name: existing.full_name,
-              register_number: existing.register_number,
-              department: existing.department,
-              email: existing.email,
+              register_number_hash: regHash,
               mode: "hard_deleted",
             },
           });

@@ -4,8 +4,23 @@
  */
 
 const crypto = require("node:crypto");
+const { promisify } = require("node:util");
 
+const scryptAsync = promisify(crypto.scrypt);
 const SCRYPT_KEYLEN = 64;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+const DUMMY_SCRYPT_HASH = `scrypt:${"00".repeat(16)}:${crypto
+  .scryptSync("dummy-timing-equalizer-password", "00".repeat(16), SCRYPT_KEYLEN)
+  .toString("hex")}`;
+
+function isValidEmail(email) {
+  return (
+    typeof email === "string" &&
+    email.length >= 5 &&
+    email.length <= 160 &&
+    EMAIL_RE.test(email)
+  );
+}
 
 /**
  * Hashes a plain-text password using a random 16-byte salt and scrypt.
@@ -15,6 +30,12 @@ const SCRYPT_KEYLEN = 64;
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+async function hashPasswordAsync(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = (await scryptAsync(password, salt, SCRYPT_KEYLEN)).toString("hex");
   return `scrypt:${salt}:${derived}`;
 }
 
@@ -30,6 +51,17 @@ function verifyPassword(password, storedHash) {
   if (parts.length !== 3 || parts[0] !== "scrypt") return false;
   const [, salt, originalHex] = parts;
   const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+  const original = Buffer.from(originalHex, "hex");
+  if (derived.length !== original.length) return false;
+  return crypto.timingSafeEqual(derived, original);
+}
+
+async function verifyPasswordAsync(password, storedHash) {
+  if (!storedHash || typeof storedHash !== "string") return false;
+  const parts = storedHash.split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, originalHex] = parts;
+  const derived = await scryptAsync(password, salt, SCRYPT_KEYLEN);
   const original = Buffer.from(originalHex, "hex");
   if (derived.length !== original.length) return false;
   return crypto.timingSafeEqual(derived, original);
@@ -55,7 +87,21 @@ function hashToken(rawToken) {
 }
 
 function isProductionEnv() {
-  return process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+  if (
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.VERCEL || process.env.NETLIFY || process.env.RENDER)
+  ) {
+    return true;
+  }
+  if (
+    process.env.APP_ENV === "development" ||
+    process.env.NODE_ENV === "development" ||
+    process.env.NODE_ENV === "test" ||
+    Boolean(process.env.NODE_TEST_CONTEXT)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function getJwtSecret() {
@@ -248,8 +294,13 @@ function verifyCsrfToken(headerValue, cookieValue) {
 module.exports = {
   SESSION_COOKIE_NAME,
   CSRF_COOKIE_NAME,
+  DUMMY_SCRYPT_HASH,
+  isValidEmail,
+  isProductionEnv,
   hashPassword,
+  hashPasswordAsync,
   verifyPassword,
+  verifyPasswordAsync,
   createVerificationToken,
   hashToken,
   signAuthToken,

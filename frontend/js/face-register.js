@@ -110,29 +110,38 @@
   captureEnrollBtn.addEventListener("click", async () => {
     alertBox.className = "alert d-none";
     captureEnrollBtn.disabled = true;
-    const embeddings = [];
+    const capturedSamples = [];
     updateProgress(0);
 
     try {
       let attempts = 0;
-      while (embeddings.length < 3 && attempts < 18) {
+      while (capturedSamples.length < 3 && attempts < 18) {
         attempts += 1;
         const result = await window.FaceHelper.captureValidatedSample(videoEl);
         if (result.ok) {
-          embeddings.push(result.embedding);
-          updateProgress(embeddings.length);
-          qualityFeedback.textContent = `Captured sample ${embeddings.length}/3 (score ${result.score}, lighting ${result.brightness}). Hold steady...`;
+          capturedSamples.push(result);
+          updateProgress(capturedSamples.length);
+          qualityFeedback.textContent = `Captured sample ${capturedSamples.length}/3 (score ${result.score}, lighting ${result.brightness}). Blink or slightly turn your head...`;
         } else {
           qualityFeedback.textContent = result.reason;
         }
         await new Promise((r) => setTimeout(r, 550));
       }
 
-      if (embeddings.length < 3) {
+      if (capturedSamples.length < 3) {
         showAlert("Could not capture 3 clear face samples. Improve lighting, center your face, and try again.", "warning");
         captureEnrollBtn.disabled = false;
         return;
       }
+
+      const livenessCheck = window.FaceHelper.checkLivenessVariation(capturedSamples);
+      if (!livenessCheck.ok) {
+        showAlert(livenessCheck.reason, "warning");
+        captureEnrollBtn.disabled = false;
+        return;
+      }
+
+      const embeddings = capturedSamples.map((s) => s.embedding);
 
       qualityFeedback.textContent = "Encrypting and saving your face template...";
       const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/face/enroll`, {

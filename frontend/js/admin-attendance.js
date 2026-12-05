@@ -158,7 +158,13 @@
     }
   }
 
-  async function submitAttendance(endpoint, overrideCadetId, method = "manual_verification", confidence = null) {
+  async function submitAttendance(
+    endpoint,
+    overrideCadetId,
+    method = "manual_verification",
+    confidence = null,
+    verificationTicket = null
+  ) {
     const sessionId = sessionSelect.value;
     const cadetId = overrideCadetId || cadetSelect.value;
     if (!sessionId || !cadetId) {
@@ -166,14 +172,18 @@
       return;
     }
     try {
+      const payload = {
+        session_id: sessionId,
+        cadet_id: cadetId,
+        verification_method: method,
+        match_confidence: confidence,
+      };
+      if (verificationTicket) {
+        payload.verification_ticket = verificationTicket;
+      }
       const res = await api(endpoint, {
         method: "POST",
-        body: JSON.stringify({
-          session_id: sessionId,
-          cadet_id: cadetId,
-          verification_method: method,
-          match_confidence: confidence,
-        }),
+        body: JSON.stringify(payload),
       });
       showAlert(res.message, "success");
       await loadSessionAttendance();
@@ -224,7 +234,13 @@
         btnIn.className = "btn btn-success btn-sm";
         btnIn.textContent = "Confirm & Record Sign-In";
         btnIn.addEventListener("click", async () => {
-          await submitAttendance("/admin/attendance/sign-in", c.cadet_id, "face_match", data.confidence);
+          await submitAttendance(
+            "/admin/attendance/sign-in",
+            c.cadet_id,
+            "face_match",
+            data.confidence,
+            data.verification_ticket
+          );
           matchResultBox.classList.add("d-none");
         });
         actions.appendChild(btnIn);
@@ -246,7 +262,13 @@
         btnOut.className = "btn btn-warning btn-sm";
         btnOut.textContent = "Confirm & Record Sign-Out";
         btnOut.addEventListener("click", async () => {
-          await submitAttendance("/admin/attendance/sign-out", c.cadet_id, "face_match", data.confidence);
+          await submitAttendance(
+            "/admin/attendance/sign-out",
+            c.cadet_id,
+            "face_match",
+            data.confidence,
+            data.verification_ticket
+          );
           matchResultBox.classList.add("d-none");
         });
         actions.appendChild(btnOut);
@@ -350,10 +372,21 @@
     scanSignInBtn.disabled = true;
     scanSignOutBtn.disabled = true;
     try {
-      faceVerifyFeedback.textContent = "Checking face quality...";
-      const sample = await window.FaceHelper.captureValidatedSample(videoEl);
-      if (!sample.ok) {
-        faceVerifyFeedback.textContent = sample.reason;
+      faceVerifyFeedback.textContent = "Checking face quality & liveness (blink or slight head move)...";
+      const frame1 = await window.FaceHelper.captureValidatedSample(videoEl);
+      if (!frame1.ok) {
+        faceVerifyFeedback.textContent = frame1.reason;
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 450));
+      const frame2 = await window.FaceHelper.captureValidatedSample(videoEl);
+      if (!frame2.ok) {
+        faceVerifyFeedback.textContent = frame2.reason;
+        return;
+      }
+      const livenessCheck = window.FaceHelper.checkLivenessVariation([frame1, frame2]);
+      if (!livenessCheck.ok) {
+        faceVerifyFeedback.textContent = livenessCheck.reason;
         return;
       }
       faceVerifyFeedback.textContent = "Matching face embedding on server...";
@@ -361,11 +394,11 @@
         method: "POST",
         body: JSON.stringify({
           session_id: sessionId,
-          embedding: sample.embedding,
+          embedding: frame2.embedding,
         }),
       });
       if (!res) return;
-      faceVerifyFeedback.textContent = `Quality OK (score ${sample.score}, light ${sample.brightness}).`;
+      faceVerifyFeedback.textContent = `Quality & liveness OK (score ${frame2.score}, light ${frame2.brightness}).`;
       renderMatchResult(res, scanMode);
     } catch (err) {
       showAlert(err.message);

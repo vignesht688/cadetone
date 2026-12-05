@@ -154,10 +154,10 @@ test("Phase 4: enforces approval, informed consent, sample consistency, encrypte
     });
     assert.equal(enrollRes.status, 201);
 
-    // Stored embedding is encrypted (v1:iv:tag:cipher)
+    // Stored embedding is encrypted (v2:iv:tag:cipher with cadetId AAD)
     const row = await ctx.db.get("SELECT embedding_encrypted, status FROM face_data WHERE cadet_id = ?", cadetId);
     assert.equal(row.status, "active");
-    assert.ok(row.embedding_encrypted.startsWith("v1:"));
+    assert.ok(row.embedding_encrypted.startsWith("v2:"));
 
     // Cadet can self-recapture active face template (201) and logs audit entry
     const selfRecapture = await fetch(`${ctx.baseUrl}/api/face/enroll`, {

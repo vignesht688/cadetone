@@ -11,8 +11,54 @@
 
 const crypto = require("node:crypto");
 const { writeAuditLog } = require("./superAdminController");
+const { verifyFaceVerificationTicket } = require("../services/faceService");
 
 const ALLOWED_METHODS = new Set(["face_match", "manual_verification"]);
+
+function resolveMethodAndConfidence(body, { cadetId, sessionId }) {
+  const rawMethod = body.verification_method;
+  const method =
+    rawMethod === undefined || rawMethod === null || rawMethod === ""
+      ? "manual_verification"
+      : typeof rawMethod === "string"
+      ? rawMethod.trim()
+      : "";
+
+  if (!ALLOWED_METHODS.has(method)) {
+    return { errorStatus: 400, error: "verification_method must be 'face_match' or 'manual_verification'." };
+  }
+
+  if (method === "face_match") {
+    const ticket = verifyFaceVerificationTicket(body.verification_ticket, {
+      cadetId,
+      sessionId,
+    });
+    if (!ticket) {
+      return {
+        errorStatus: 403,
+        error: "A valid server-signed face verification ticket is required for face_match.",
+      };
+    }
+    return { method, confidence: ticket.confidence };
+  }
+
+  const rawConfidence = body.match_confidence;
+  if (rawConfidence !== undefined && rawConfidence !== null) {
+    if (
+      typeof rawConfidence !== "number" ||
+      !Number.isFinite(rawConfidence) ||
+      rawConfidence < 0 ||
+      rawConfidence > 1
+    ) {
+      return {
+        errorStatus: 400,
+        error: "match_confidence must be a number between 0 and 1.",
+      };
+    }
+    return { method, confidence: Number(rawConfidence.toFixed(4)) };
+  }
+  return { method, confidence: null };
+}
 
 async function computeSessionAttendance(db, sessionId) {
   const session = await db.get("SELECT * FROM attendance_sessions WHERE id = ?", sessionId);
@@ -150,19 +196,11 @@ function createAttendanceController(db) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
     const cadetId = typeof body.cadet_id === "string" ? body.cadet_id.trim() : "";
-    const method =
-      typeof body.verification_method === "string" &&
-      ALLOWED_METHODS.has(body.verification_method.trim())
-        ? body.verification_method.trim()
-        : "manual_verification";
-    const rawConfidence = body.match_confidence;
-    let confidence = null;
-    if (rawConfidence !== undefined && rawConfidence !== null) {
-      if (typeof rawConfidence !== "number" || !Number.isFinite(rawConfidence) || rawConfidence < 0 || rawConfidence > 1) {
-        return res.status(400).json({ error: "match_confidence must be a number between 0 and 1." });
-      }
-      confidence = Number(rawConfidence.toFixed(4));
+    const methodCheck = resolveMethodAndConfidence(body, { cadetId, sessionId });
+    if (methodCheck.error) {
+      return res.status(methodCheck.errorStatus).json({ error: methodCheck.error });
     }
+    const { method, confidence } = methodCheck;
 
     const check = await validateEligibility(sessionId, cadetId);
     if (check.error) {
@@ -222,19 +260,11 @@ function createAttendanceController(db) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
     const cadetId = typeof body.cadet_id === "string" ? body.cadet_id.trim() : "";
-    const method =
-      typeof body.verification_method === "string" &&
-      ALLOWED_METHODS.has(body.verification_method.trim())
-        ? body.verification_method.trim()
-        : "manual_verification";
-    const rawConfidence = body.match_confidence;
-    let confidence = null;
-    if (rawConfidence !== undefined && rawConfidence !== null) {
-      if (typeof rawConfidence !== "number" || !Number.isFinite(rawConfidence) || rawConfidence < 0 || rawConfidence > 1) {
-        return res.status(400).json({ error: "match_confidence must be a number between 0 and 1." });
-      }
-      confidence = Number(rawConfidence.toFixed(4));
+    const methodCheck = resolveMethodAndConfidence(body, { cadetId, sessionId });
+    if (methodCheck.error) {
+      return res.status(methodCheck.errorStatus).json({ error: methodCheck.error });
     }
+    const { method, confidence } = methodCheck;
 
     const check = await validateEligibility(sessionId, cadetId);
     if (check.error) {

@@ -10,6 +10,18 @@ const { wrapSqlite, wrapPostgresPool } = require("./dbClient");
 
 const DEFAULT_DB_PATH = path.resolve(__dirname, "..", "data", "cadetone.db");
 const LOCAL_SCHEMA_PATH = path.resolve(__dirname, "..", "..", "database", "local-schema.sql");
+const SUPABASE_CA_PATH = path.resolve(__dirname, "supabase-prod-ca-2021.crt");
+
+function getPostgresSslConfig() {
+  const caFromEnv = process.env.SUPABASE_CA_CERT;
+  if (caFromEnv && caFromEnv.trim()) {
+    return { rejectUnauthorized: true, ca: caFromEnv.replace(/\\n/g, "\n") };
+  }
+  if (fs.existsSync(SUPABASE_CA_PATH)) {
+    return { rejectUnauthorized: true, ca: fs.readFileSync(SUPABASE_CA_PATH, "utf8") };
+  }
+  return { rejectUnauthorized: true };
+}
 
 function resolveDbPath(inputPath) {
   const raw = inputPath || process.env.LOCAL_DB_PATH || DEFAULT_DB_PATH;
@@ -44,6 +56,9 @@ function createRawSqliteDatabase(dbPath) {
   if (!profileCols.some((c) => c.name === "token_version")) {
     rawDb.exec("ALTER TABLE profiles ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;");
   }
+  rawDb.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_session_cadet_action ON attendance_logs(session_id, cadet_id, action) WHERE action IN ('sign_in', 'sign_out');"
+  );
 
   return rawDb;
 }
@@ -92,7 +107,7 @@ function getDb() {
     const { Pool } = require("pg");
     const pool = new Pool({
       connectionString: normalizePostgresConnectionString(rawConnectionString),
-      ssl: { rejectUnauthorized: false },
+      ssl: getPostgresSslConfig(),
       max: 5,
       idleTimeoutMillis: 25000,
     });

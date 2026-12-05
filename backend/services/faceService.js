@@ -6,16 +6,18 @@
  */
 
 const crypto = require("node:crypto");
+const { isProductionEnv, getJwtSecret } = require("../utils/security");
 
 const EMBEDDING_DIM = 128;
 const MODEL_VERSION = "face-api-128d-v1";
+const ALLOWED_MODEL_VERSIONS = new Set([MODEL_VERSION]);
 const ENROLL_MIN_COSINE = 0.85;
 const VERIFY_MAX_DISTANCE = 0.48;
+const FACE_TICKET_TTL_SECONDS = 5 * 60;
 
 function getEncryptionKey() {
-  const isProd = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
   const explicitKey = (process.env.FACE_ENCRYPTION_KEY || "").trim();
-  if (isProd) {
+  if (isProductionEnv()) {
     const isWeak =
       !explicitKey ||
       explicitKey.length < 32 ||
@@ -47,8 +49,8 @@ function normalizeEmbedding(rawVec) {
   const vec = rawVec.map((n) => Number(n));
   let sumSq = 0;
   for (const v of vec) {
-    if (!Number.isFinite(v)) {
-      throw new Error("Embedding contains non-finite values.");
+    if (!Number.isFinite(v) || Math.abs(v) > 10) {
+      throw new Error("Embedding contains invalid or out-of-range values.");
     }
     sumSq += v * v;
   }
@@ -95,11 +97,12 @@ function cosineSimilarity(a, b) {
  * @returns {number[]}
  */
 function buildConsistentCentroid(rawSamples) {
-  if (!Array.isArray(rawSamples) || rawSamples.length < 3) {
-    throw new Error("At least 3 quality face samples are required for enrollment.");
+  if (!Array.isArray(rawSamples) || rawSamples.length < 3 || rawSamples.length > 10) {
+    throw new Error("Between 3 and 10 quality face samples are required for enrollment.");
   }
   const normalized = rawSamples.map(normalizeEmbedding);
   const anchor = normalized[0];
+  let maxDist = 0;
   for (let i = 1; i < normalized.length; i++) {
     const sim = cosineSimilarity(anchor, normalized[i]);
     if (sim < ENROLL_MIN_COSINE) {
@@ -107,6 +110,13 @@ function buildConsistentCentroid(rawSamples) {
         "Face samples were inconsistent. Keep the same face centered in good lighting and try again."
       );
     }
+    const d = euclideanDistance(anchor, normalized[i]);
+    if (d > maxDist) maxDist = d;
+  }
+  if (maxDist < 1e-6) {
+    throw new Error(
+      "Live face variation is required across samples (identical replayed frames rejected)."
+    );
   }
 
   const centroid = new Array(EMBEDDING_DIM).fill(0);
@@ -119,46 +129,139 @@ function buildConsistentCentroid(rawSamples) {
 }
 
 /**
- * Encrypts an embedding vector with AES-256-GCM.
+ * Encrypts an embedding vector with AES-256-GCM bound to cadetId via AAD.
  * @param {number[]} embedding
- * @returns {string} Format: "v1:<ivHex>:<tagHex>:<cipherHex>"
+ * @param {string} cadetId
+ * @returns {string} Format: "v2:<ivHex>:<tagHex>:<cipherHex>"
  */
-function encryptEmbedding(embedding) {
+function encryptEmbedding(embedding, cadetId) {
+  if (!cadetId) {
+    throw new Error("cadetId is required for AAD-bound biometric encryption.");
+  }
   const key = getEncryptionKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(String(cadetId), "utf8"));
   const plaintext = JSON.stringify(embedding);
   const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return `v1:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+  return `v2:${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
 }
 
 /**
- * Decrypts an AES-256-GCM encrypted embedding vector.
+ * Decrypts an AES-256-GCM encrypted embedding vector (v2 with cadetId AAD, or legacy v1).
  * @param {string} payload
+ * @param {string} [cadetId]
  * @returns {number[]}
  */
-function decryptEmbedding(payload) {
+function decryptEmbedding(payload, cadetId) {
   if (!payload || typeof payload !== "string") {
     throw new Error("Missing encrypted embedding.");
   }
   const parts = payload.split(":");
-  if (parts.length !== 4 || parts[0] !== "v1") {
+  if (parts.length !== 4 || (parts[0] !== "v2" && parts[0] !== "v1")) {
     throw new Error("Unsupported embedding cipher format.");
   }
-  const [, ivHex, tagHex, cipherHex] = parts;
+  const [version, ivHex, tagHex, cipherHex] = parts;
   const key = getEncryptionKey();
   const decipher = crypto.createDecipheriv(
     "aes-256-gcm",
     key,
     Buffer.from(ivHex, "hex")
   );
+  if (version === "v2") {
+    if (!cadetId) {
+      throw new Error("cadetId is required to decrypt v2 biometric template.");
+    }
+    decipher.setAAD(Buffer.from(String(cadetId), "utf8"));
+  }
   decipher.setAuthTag(Buffer.from(tagHex, "hex"));
   const decrypted = Buffer.concat([
     decipher.update(Buffer.from(cipherHex, "hex")),
     decipher.final(),
   ]).toString("utf8");
   return JSON.parse(decrypted);
+}
+
+function b64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString("base64")
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+}
+
+function b64UrlDecode(str) {
+  const pad = str.length % 4 === 0 ? "" : "=".repeat(4 - (str.length % 4));
+  const b64 = str.replace(/-/g, "+").replace(/_/g, "/") + pad;
+  return Buffer.from(b64, "base64").toString("utf8");
+}
+
+function signFaceVerificationTicket({ cadetId, sessionId = null, confidence }) {
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    typ: "FACE_TICKET",
+    cadet_id: String(cadetId),
+    session_id: sessionId ? String(sessionId) : null,
+    confidence: Number(Number(confidence).toFixed(4)),
+    jti: crypto.randomUUID(),
+    iat: now,
+    exp: now + FACE_TICKET_TTL_SECONDS,
+  };
+  const body = b64UrlEncode(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(body)
+    .digest("base64")
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+  return `${body}.${sig}`;
+}
+
+function verifyFaceVerificationTicket(ticket, { cadetId, sessionId }) {
+  if (!ticket || typeof ticket !== "string") return null;
+  const parts = ticket.split(".");
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  const expected = crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(body)
+    .digest("base64")
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const payload = JSON.parse(b64UrlDecode(body));
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      !payload ||
+      payload.typ !== "FACE_TICKET" ||
+      typeof payload.exp !== "number" ||
+      payload.exp <= now ||
+      payload.cadet_id !== String(cadetId)
+    ) {
+      return null;
+    }
+    if (payload.session_id && payload.session_id !== String(sessionId)) {
+      return null;
+    }
+    if (
+      typeof payload.confidence !== "number" ||
+      !Number.isFinite(payload.confidence) ||
+      payload.confidence < 0 ||
+      payload.confidence > 1
+    ) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -174,6 +277,8 @@ function distanceToConfidence(distance) {
 module.exports = {
   EMBEDDING_DIM,
   MODEL_VERSION,
+  ALLOWED_MODEL_VERSIONS,
+  ENROLL_MIN_COSINE,
   VERIFY_MAX_DISTANCE,
   normalizeEmbedding,
   euclideanDistance,
@@ -182,4 +287,6 @@ module.exports = {
   encryptEmbedding,
   decryptEmbedding,
   distanceToConfidence,
+  signFaceVerificationTicket,
+  verifyFaceVerificationTicket,
 };

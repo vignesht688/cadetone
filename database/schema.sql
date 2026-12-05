@@ -146,6 +146,9 @@ CREATE INDEX IF NOT EXISTS idx_cadets_register_number ON public.cadets(register_
 CREATE INDEX IF NOT EXISTS idx_cadets_filter ON public.cadets(department, year, shift, approval_status);
 CREATE INDEX IF NOT EXISTS idx_sessions_event_date ON public.attendance_sessions(event_id, session_date);
 CREATE INDEX IF NOT EXISTS idx_attendance_session_cadet ON public.attendance_logs(session_id, cadet_id, recorded_at);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_session_cadet_action
+  ON public.attendance_logs(session_id, cadet_id, action)
+  WHERE action IN ('sign_in', 'sign_out');
 CREATE INDEX IF NOT EXISTS idx_od_documents_event ON public.od_documents(event_id, generated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_attendance_reports_session ON public.attendance_reports(session_id, generated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_actor_time ON public.admin_activity_logs(actor_id, created_at DESC);

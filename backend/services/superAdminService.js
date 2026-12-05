@@ -4,9 +4,7 @@
  */
 
 const crypto = require("node:crypto");
-const { hashPassword } = require("../utils/security");
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const { hashPasswordAsync, isValidEmail } = require("../utils/security");
 
 /**
  * Provisions the initial Super Admin account in the database.
@@ -18,7 +16,7 @@ async function provisionSuperAdmin(db, input) {
   const email = typeof input?.email === "string" ? input.email.trim().toLowerCase() : "";
   const password = typeof input?.password === "string" ? input.password : "";
 
-  if (!EMAIL_RE.test(email)) {
+  if (!isValidEmail(email)) {
     throw new Error("A valid Super Admin email is required.");
   }
   if (password.length < 10) {
@@ -42,7 +40,7 @@ async function provisionSuperAdmin(db, input) {
 
   const profileId = crypto.randomUUID();
   const auditId = crypto.randomUUID();
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPasswordAsync(password);
 
   await db.transaction(async (tx) => {
     await tx.run(
