@@ -1,7 +1,6 @@
 (() => {
-  const token = window.AuthSession.getToken();
   const user = window.AuthSession.getUser();
-  if (!token || !user || (user.role !== "admin" && user.role !== "super_admin")) {
+  if (!user || (user.role !== "admin" && user.role !== "super_admin")) {
     window.location.href = "../login.html";
     return;
   }
@@ -10,8 +9,7 @@
     document.getElementById("superAdminNavItem").classList.remove("d-none");
   }
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    window.AuthSession.clear();
-    window.location.href = "../login.html";
+    window.AuthSession.logout("../login.html");
   });
 
   const alertBox = document.getElementById("alertBox");
@@ -23,11 +21,10 @@
   }
 
   async function api(path, options = {}) {
-    const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}${path}`, {
+    const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}${path}`, {
       ...options,
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
         ...(options.headers || {}),
       },
     });

@@ -1,7 +1,8 @@
 // Shared browser session storage & circular navbar profile menu
 window.AuthSession = {
-  TOKEN_KEY: "ncc_od_token",
+  LEGACY_TOKEN_KEY: "ncc_od_token",
   USER_KEY: "ncc_od_user",
+  CSRF_COOKIE_NAME: "cadetone_csrf",
   EMOJIS: [
     "🎖️",
     "🪖",
@@ -21,13 +22,13 @@ window.AuthSession = {
     "🫡",
   ],
 
-  save(token, user) {
-    localStorage.setItem(this.TOKEN_KEY, token);
+  save(_token, user) {
+    localStorage.removeItem(this.LEGACY_TOKEN_KEY);
     localStorage.setItem(this.USER_KEY, JSON.stringify(user));
   },
 
   getToken() {
-    return localStorage.getItem(this.TOKEN_KEY);
+    return null;
   },
 
   getUser() {
@@ -39,9 +40,58 @@ window.AuthSession = {
     }
   },
 
+  getCsrfToken() {
+    const prefix = `${this.CSRF_COOKIE_NAME}=`;
+    for (const part of String(document.cookie || "").split(";")) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) {
+        try {
+          return decodeURIComponent(trimmed.slice(prefix.length));
+        } catch {
+          return trimmed.slice(prefix.length);
+        }
+      }
+    }
+    return "";
+  },
+
+  apiFetch(url, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
+    const headers = new Headers(options.headers || {});
+    if (["POST", "PATCH", "PUT", "DELETE"].includes(method)) {
+      const csrf = this.getCsrfToken();
+      if (csrf && !headers.has("X-CSRF-Token")) {
+        headers.set("X-CSRF-Token", csrf);
+      }
+    }
+    return fetch(url, {
+      ...options,
+      method,
+      headers,
+      credentials: "include",
+    });
+  },
+
   clear() {
-    localStorage.removeItem(this.TOKEN_KEY);
+    localStorage.removeItem(this.LEGACY_TOKEN_KEY);
     localStorage.removeItem(this.USER_KEY);
+  },
+
+  async logout(redirectTo) {
+    try {
+      if (window.APP_CONFIG?.API_BASE_URL) {
+        await this.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/auth/logout`, {
+          method: "POST",
+        });
+      }
+    } catch {
+      // Clear client state even if network request fails
+    } finally {
+      this.clear();
+      if (redirectTo) {
+        window.location.href = redirectTo;
+      }
+    }
   },
 
   redirectForRole(role, prefix = "./") {
@@ -82,9 +132,8 @@ window.AuthSession = {
 
   initProfileWidget() {
     const logoutBtn = document.getElementById("logoutBtn");
-    const token = this.getToken();
     const user = this.getUser();
-    if (!logoutBtn || !token || !user || !window.APP_CONFIG?.API_BASE_URL) return;
+    if (!logoutBtn || !user || !window.APP_CONFIG?.API_BASE_URL) return;
     if (document.getElementById("navProfileWrap")) return;
 
     const wrap = document.createElement("div");
@@ -233,11 +282,10 @@ window.AuthSession = {
       b.addEventListener("click", async () => {
         emojiStatus.textContent = "Saving...";
         try {
-          const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/auth/profile-emoji`, {
+          const res = await this.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/auth/profile-emoji`, {
             method: "PATCH",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
             },
             body: JSON.stringify({ avatar_emoji: em }),
           });
@@ -248,7 +296,7 @@ window.AuthSession = {
           }
           const current = this.getUser() || user;
           current.avatar_emoji = data.avatar_emoji;
-          this.save(token, current);
+          this.save(null, current);
           renderSelected(data.avatar_emoji);
           emojiStatus.textContent = "Saved!";
         } catch {
@@ -293,11 +341,10 @@ window.AuthSession = {
       pwdStatus.className = "small mt-1 text-muted";
       pwdStatus.textContent = "Updating...";
       try {
-        const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/auth/change-password`, {
+        const res = await this.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/auth/change-password`, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
             current_password: curPwd.value,
@@ -371,14 +418,12 @@ window.AuthSession = {
     wrap.appendChild(menu);
 
     // Sync latest profile details & saved emoji from server
-    fetch(`${window.APP_CONFIG.API_BASE_URL}/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    this.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/auth/me`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!data || !data.user) return;
         const merged = { ...user, ...data.user };
-        this.save(token, merged);
+        this.save(null, merged);
         titleEl.textContent = merged.display_name || merged.email.split("@")[0];
         renderSelected(merged.avatar_emoji || "🎖️");
       })

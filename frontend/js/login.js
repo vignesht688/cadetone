@@ -14,7 +14,7 @@
     loginBtn.disabled = true;
 
     try {
-      const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/auth/login`, {
+      const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -29,7 +29,7 @@
         return;
       }
 
-      window.AuthSession.save(data.token, data.user);
+      window.AuthSession.save(null, data.user);
       window.AuthSession.redirectForRole(data.user.role, "./");
     } catch {
       showAlert("Could not connect to backend server.");

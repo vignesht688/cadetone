@@ -3,7 +3,15 @@
  * Always verifies token signature and re-reads current role & status from DB.
  */
 
-const { verifyAuthToken } = require("../utils/security");
+const {
+  SESSION_COOKIE_NAME,
+  CSRF_COOKIE_NAME,
+  parseCookies,
+  verifyAuthToken,
+  verifyCsrfToken,
+} = require("../utils/security");
+
+const UNSAFE_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
 
 function extractBearerToken(req) {
   const auth = req.headers && req.headers.authorization;
@@ -16,9 +24,22 @@ function extractBearerToken(req) {
 function createAuthMiddleware(db) {
   async function requireAuth(req, res, next) {
     try {
-      const token = extractBearerToken(req);
+      const bearerToken = extractBearerToken(req);
+      const cookies = parseCookies(req.headers?.cookie);
+      const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
+      const token = bearerToken || cookieToken;
+      const usedCookieAuth = !bearerToken && Boolean(cookieToken);
+
       if (!token) {
         return res.status(401).json({ error: "Authentication required." });
+      }
+
+      if (usedCookieAuth && UNSAFE_METHODS.has(String(req.method || "").toUpperCase())) {
+        const headerCsrf = req.headers["x-csrf-token"];
+        const cookieCsrf = cookies[CSRF_COOKIE_NAME];
+        if (!verifyCsrfToken(headerCsrf, cookieCsrf)) {
+          return res.status(403).json({ error: "Invalid or missing CSRF token." });
+        }
       }
 
       const claims = verifyAuthToken(token);
@@ -27,7 +48,7 @@ function createAuthMiddleware(db) {
       }
 
       const profile = await db.get(
-        `SELECT id, email, role, account_status, email_verified, avatar_emoji
+        `SELECT id, email, role, account_status, email_verified, avatar_emoji, token_version
          FROM profiles
          WHERE id = ?`,
         claims.sub
@@ -42,6 +63,12 @@ function createAuthMiddleware(db) {
       if (!db.isTrue(profile.email_verified)) {
         return res.status(403).json({ error: "Email verification required." });
       }
+      if (
+        typeof claims.tv === "number" &&
+        Number(profile.token_version || 1) !== claims.tv
+      ) {
+        return res.status(401).json({ error: "Session has expired. Please sign in again." });
+      }
 
       req.user = {
         id: profile.id,
@@ -51,6 +78,7 @@ function createAuthMiddleware(db) {
         email_verified: true,
         avatar_emoji: profile.avatar_emoji || "🎖️",
       };
+      req.authMethod = usedCookieAuth ? "cookie" : "bearer";
       return next();
     } catch (err) {
       return next(err);

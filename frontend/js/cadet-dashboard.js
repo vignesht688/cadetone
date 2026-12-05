@@ -1,7 +1,6 @@
 (() => {
-  const token = window.AuthSession.getToken();
   const user = window.AuthSession.getUser();
-  if (!token || !user || user.role !== "cadet") {
+  if (!user || user.role !== "cadet") {
     window.location.href = "./login.html";
     return;
   }
@@ -10,8 +9,7 @@
   const logoutBtn = document.getElementById("logoutBtn");
 
   logoutBtn.addEventListener("click", () => {
-    window.AuthSession.clear();
-    window.location.href = "./login.html";
+    window.AuthSession.logout("./login.html");
   });
 
   function badgeClass(status) {
@@ -22,9 +20,7 @@
 
   async function loadProfile() {
     try {
-      const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/cadets/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/cadets/me`);
 
       if (res.status === 401 || res.status === 403) {
         window.AuthSession.clear();

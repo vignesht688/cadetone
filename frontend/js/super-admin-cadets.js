@@ -1,14 +1,12 @@
 (() => {
-  const token = window.AuthSession.getToken();
   const user = window.AuthSession.getUser();
-  if (!token || !user || user.role !== "super_admin") {
+  if (!user || user.role !== "super_admin") {
     window.location.href = "../login.html";
     return;
   }
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    window.AuthSession.clear();
-    window.location.href = "../login.html";
+    window.AuthSession.logout("../login.html");
   });
 
   const alertBox = document.getElementById("alertBox");
@@ -28,13 +26,12 @@
   }
 
   async function updateApproval(cadetId, approvalStatus, reason) {
-    const res = await fetch(
+    const res = await window.AuthSession.apiFetch(
       `${window.APP_CONFIG.API_BASE_URL}/admin/cadets/${encodeURIComponent(cadetId)}`,
       {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ approval_status: approvalStatus, reason }),
       }
@@ -54,13 +51,12 @@
     );
     if (!reason || !reason.trim()) return;
 
-    const res = await fetch(
+    const res = await window.AuthSession.apiFetch(
       `${window.APP_CONFIG.API_BASE_URL}/super-admin/cadets/${encodeURIComponent(cadet.id)}`,
       {
         method: "DELETE",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ reason: reason.trim() }),
       }
@@ -73,13 +69,12 @@
       );
       if (!confirmDeactivate) return;
 
-      const retryRes = await fetch(
+      const retryRes = await window.AuthSession.apiFetch(
         `${window.APP_CONFIG.API_BASE_URL}/super-admin/cadets/${encodeURIComponent(cadet.id)}`,
         {
           method: "DELETE",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
             reason: reason.trim(),
@@ -114,9 +109,7 @@
     if (showDeactivatedCheck?.checked) params.set("include_deactivated", "true");
     const qs = params.toString() ? `?${params.toString()}` : "";
 
-    const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/super-admin/cadets${qs}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/super-admin/cadets${qs}`);
     if (res.status === 401 || res.status === 403) {
       window.AuthSession.clear();
       window.location.href = "../login.html";
@@ -187,13 +180,12 @@
         reactivateBtn.className = "btn btn-success btn-sm";
         reactivateBtn.textContent = "Reactivate";
         reactivateBtn.addEventListener("click", async () => {
-          const rRes = await fetch(
+          const rRes = await window.AuthSession.apiFetch(
             `${window.APP_CONFIG.API_BASE_URL}/super-admin/cadets/${encodeURIComponent(c.id)}/reactivate`,
             {
               method: "PATCH",
               headers: {
                 "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
               },
               body: JSON.stringify({ reason: "Reactivated via Super Admin" }),
             }
@@ -214,11 +206,10 @@
           verifyBtn.className = "btn btn-info btn-sm me-1";
           verifyBtn.textContent = "Verify Email";
           verifyBtn.addEventListener("click", async () => {
-            const vRes = await fetch(
+            const vRes = await window.AuthSession.apiFetch(
               `${window.APP_CONFIG.API_BASE_URL}/super-admin/cadets/${encodeURIComponent(c.id)}/verify-email`,
               {
                 method: "PATCH",
-                headers: { Authorization: `Bearer ${token}` },
               }
             );
             const vData = await vRes.json();

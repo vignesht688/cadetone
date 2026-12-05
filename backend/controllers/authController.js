@@ -5,11 +5,18 @@
 
 const crypto = require("node:crypto");
 const {
+  SESSION_COOKIE_NAME,
+  CSRF_COOKIE_NAME,
   hashPassword,
   verifyPassword,
   createVerificationToken,
   hashToken,
   signAuthToken,
+  parseCookies,
+  createCsrfToken,
+  setSessionCookies,
+  clearSessionCookies,
+  verifyCsrfToken,
 } = require("../utils/security");
 const { validateRegistrationInput } = require("../utils/validators");
 
@@ -267,7 +274,7 @@ function createAuthController(db) {
     }
 
     const profile = await db.get(
-      `SELECT id, email, password_hash, role, account_status, email_verified, avatar_emoji
+      `SELECT id, email, password_hash, role, account_status, email_verified, avatar_emoji, token_version
        FROM profiles
        WHERE lower(email) = ?`,
       email
@@ -288,7 +295,11 @@ function createAuthController(db) {
       });
     }
 
-    const token = signAuthToken({ sub: profile.id, role: profile.role });
+    const tokenVersion = Number(profile.token_version || 1);
+    const token = signAuthToken({ sub: profile.id, role: profile.role, tv: tokenVersion });
+    const csrfToken = createCsrfToken();
+    setSessionCookies(req, res, token, csrfToken);
+
     let displayName = profile.email;
     let registerNumber = null;
     if (profile.role === "cadet") {
@@ -382,7 +393,7 @@ function createAuthController(db) {
     }
 
     const row = await db.get(
-      "SELECT password_hash FROM profiles WHERE id = ?",
+      "SELECT password_hash, role, token_version FROM profiles WHERE id = ?",
       req.user.id
     );
 
@@ -391,16 +402,38 @@ function createAuthController(db) {
     }
 
     const nextHash = hashPassword(newPassword);
+    const nextTokenVersion = Number(row.token_version || 1) + 1;
     await db.run(
       `UPDATE profiles
-       SET password_hash = ?, updated_at = ?
+       SET password_hash = ?, token_version = ?, updated_at = ?
        WHERE id = ?`,
       nextHash,
+      nextTokenVersion,
       new Date().toISOString(),
       req.user.id
     );
 
+    const nextToken = signAuthToken({
+      sub: req.user.id,
+      role: row.role,
+      tv: nextTokenVersion,
+    });
+    setSessionCookies(req, res, nextToken, createCsrfToken());
+
     return res.status(200).json({ message: "Password updated successfully." });
+  }
+
+  async function logout(req, res) {
+    const cookies = parseCookies(req.headers?.cookie);
+    if (cookies[SESSION_COOKIE_NAME]) {
+      const headerCsrf = req.headers["x-csrf-token"];
+      const cookieCsrf = cookies[CSRF_COOKIE_NAME];
+      if (cookieCsrf && !verifyCsrfToken(headerCsrf, cookieCsrf)) {
+        return res.status(403).json({ error: "Invalid or missing CSRF token." });
+      }
+    }
+    clearSessionCookies(req, res);
+    return res.status(200).json({ message: "Logged out." });
   }
 
   return {
@@ -408,6 +441,7 @@ function createAuthController(db) {
     verifyEmail,
     resendVerification,
     login,
+    logout,
     getMe,
     updateProfileEmoji,
     changePassword,

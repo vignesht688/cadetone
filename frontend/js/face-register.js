@@ -1,14 +1,12 @@
 (() => {
-  const token = window.AuthSession.getToken();
   const user = window.AuthSession.getUser();
-  if (!token || !user || user.role !== "cadet") {
+  if (!user || user.role !== "cadet") {
     window.location.href = "./login.html";
     return;
   }
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    window.AuthSession.clear();
-    window.location.href = "./login.html";
+    window.AuthSession.logout("./login.html");
   });
 
   const alertBox = document.getElementById("alertBox");
@@ -44,9 +42,7 @@
 
   async function checkEligibility() {
     try {
-      const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/cadets/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/cadets/me`);
       if (res.status === 401 || res.status === 403) {
         window.AuthSession.clear();
         window.location.href = "./login.html";
@@ -139,11 +135,10 @@
       }
 
       qualityFeedback.textContent = "Encrypting and saving your face template...";
-      const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/face/enroll`, {
+      const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/face/enroll`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           consent_given: true,

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     CHECK (account_status IN ('pending_verification', 'pending_approval', 'active', 'suspended', 'deactivated')),
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
   avatar_emoji TEXT NOT NULL DEFAULT '🎖️',
+  token_version INTEGER NOT NULL DEFAULT 1,
   verification_token_hash TEXT,
   verification_expires_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

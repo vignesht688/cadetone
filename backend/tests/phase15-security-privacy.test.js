@@ -419,3 +419,116 @@ test("Phase 15: prevents email enumeration, hides Vercel tokens, validates bound
     await ctx.close();
   }
 });
+
+test("Phase 15: issues HttpOnly+SameSite cookies, enforces CSRF, sets no-store, and revokes tokens on password change", async () => {
+  const ctx = await startTestServer();
+  const prevProd = process.env.NODE_ENV;
+  const prevJwt = process.env.JWT_SECRET;
+  try {
+    await provisionSuperAdmin(ctx.db, {
+      email: "super@srcas.ac.in",
+      password: "SuperPassword#2026",
+    });
+
+    process.env.NODE_ENV = "production";
+    process.env.JWT_SECRET = "s".repeat(64);
+
+    const loginRes = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "super@srcas.ac.in", password: "SuperPassword#2026" }),
+    });
+    assert.equal(loginRes.status, 200);
+    assert.ok(loginRes.headers.get("cache-control").includes("no-store"));
+
+    const setCookies = loginRes.headers.getSetCookie();
+    const sessionCookieRaw = setCookies.find((c) => c.startsWith("cadetone_session="));
+    const csrfCookieRaw = setCookies.find((c) => c.startsWith("cadetone_csrf="));
+    assert.ok(sessionCookieRaw, "Missing HttpOnly session cookie");
+    assert.ok(csrfCookieRaw, "Missing CSRF cookie");
+    assert.ok(sessionCookieRaw.includes("HttpOnly"));
+    assert.ok(sessionCookieRaw.includes("SameSite=Lax"));
+    assert.ok(sessionCookieRaw.includes("Secure"));
+    assert.ok(!csrfCookieRaw.includes("HttpOnly"));
+    assert.ok(csrfCookieRaw.includes("SameSite=Lax"));
+    assert.ok(csrfCookieRaw.includes("Secure"));
+
+    const sessionPair = sessionCookieRaw.split(";")[0];
+    const csrfPair = csrfCookieRaw.split(";")[0];
+    const csrfValue = decodeURIComponent(csrfPair.split("=")[1]);
+    const cookieHeader = `${sessionPair}; ${csrfPair}`;
+
+    // Cookie auth works on GET without Bearer header
+    const meRes = await fetch(`${ctx.baseUrl}/api/auth/me`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(meRes.status, 200);
+
+    // Cookie auth on unsafe method WITHOUT X-CSRF-Token is blocked with 403
+    const noCsrf = await fetch(`${ctx.baseUrl}/api/auth/profile-emoji`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader },
+      body: JSON.stringify({ avatar_emoji: "🦅" }),
+    });
+    assert.equal(noCsrf.status, 403);
+
+    // Cookie auth WITH matching X-CSRF-Token succeeds
+    const withCsrf = await fetch(`${ctx.baseUrl}/api/auth/profile-emoji`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookieHeader,
+        "X-CSRF-Token": csrfValue,
+      },
+      body: JSON.stringify({ avatar_emoji: "🦅" }),
+    });
+    assert.equal(withCsrf.status, 200);
+
+    // Changing password rotates session cookies and revokes the old session cookie
+    const pwdRes = await fetch(`${ctx.baseUrl}/api/auth/change-password`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookieHeader,
+        "X-CSRF-Token": csrfValue,
+      },
+      body: JSON.stringify({
+        current_password: "SuperPassword#2026",
+        new_password: "NewStrongPassword#2026",
+      }),
+    });
+    assert.equal(pwdRes.status, 200);
+
+    // Old session cookie is now rejected (401)
+    const oldSessionTry = await fetch(`${ctx.baseUrl}/api/auth/me`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(oldSessionTry.status, 401);
+
+    // New rotated cookie works, and logout clears cookies
+    const newCookies = pwdRes.headers.getSetCookie();
+    const newSessionPair = newCookies.find((c) => c.startsWith("cadetone_session=")).split(";")[0];
+    const newCsrfPair = newCookies.find((c) => c.startsWith("cadetone_csrf=")).split(";")[0];
+    const newCsrfVal = decodeURIComponent(newCsrfPair.split("=")[1]);
+    const newCookieHeader = `${newSessionPair}; ${newCsrfPair}`;
+
+    const newSessionTry = await fetch(`${ctx.baseUrl}/api/auth/me`, {
+      headers: { Cookie: newCookieHeader },
+    });
+    assert.equal(newSessionTry.status, 200);
+
+    const logoutRes = await fetch(`${ctx.baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: { Cookie: newCookieHeader, "X-CSRF-Token": newCsrfVal },
+    });
+    assert.equal(logoutRes.status, 200);
+    const cleared = logoutRes.headers.getSetCookie();
+    assert.ok(cleared.some((c) => c.startsWith("cadetone_session=;") && c.includes("Max-Age=0")));
+  } finally {
+    if (prevProd === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevProd;
+    if (prevJwt === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevJwt;
+    await ctx.close();
+  }
+});

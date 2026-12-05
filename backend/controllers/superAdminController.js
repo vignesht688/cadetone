@@ -166,7 +166,7 @@ function createSuperAdminController(db) {
       await db.transaction(async (tx) => {
         await tx.run(
           `UPDATE profiles
-           SET account_status = ?, updated_at = ?
+           SET account_status = ?, token_version = COALESCE(token_version, 1) + 1, updated_at = ?
            WHERE id = ?`,
           status,
           new Date().toISOString(),

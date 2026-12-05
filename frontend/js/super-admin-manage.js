@@ -1,14 +1,12 @@
 (() => {
-  const token = window.AuthSession.getToken();
   const user = window.AuthSession.getUser();
-  if (!token || !user || user.role !== "super_admin") {
+  if (!user || user.role !== "super_admin") {
     window.location.href = "../login.html";
     return;
   }
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    window.AuthSession.clear();
-    window.location.href = "../login.html";
+    window.AuthSession.logout("../login.html");
   });
 
   const alertBox = document.getElementById("alertBox");
@@ -22,9 +20,7 @@
   }
 
   async function loadAdmins() {
-    const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/super-admin/admins`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/super-admin/admins`);
     if (res.status === 401 || res.status === 403) {
       window.AuthSession.clear();
       window.location.href = "../login.html";
@@ -64,13 +60,12 @@
         btn.textContent = nextStatus === "deactivated" ? "Deactivate" : "Activate";
         btn.addEventListener("click", async () => {
           const reason = window.prompt(`Reason to set ${a.email} to ${nextStatus}:`) || "";
-          const patchRes = await fetch(
+          const patchRes = await window.AuthSession.apiFetch(
             `${window.APP_CONFIG.API_BASE_URL}/super-admin/admins/${a.id}`,
             {
               method: "PATCH",
               headers: {
                 "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
               },
               body: JSON.stringify({ account_status: nextStatus, reason }),
             }
@@ -96,11 +91,10 @@
     e.preventDefault();
     createBtn.disabled = true;
     try {
-      const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}/super-admin/admins`, {
+      const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}/super-admin/admins`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           email: document.getElementById("adminEmail").value.trim().toLowerCase(),

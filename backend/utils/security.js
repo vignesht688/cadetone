@@ -160,7 +160,94 @@ function verifyAuthToken(token) {
   }
 }
 
+const SESSION_COOKIE_NAME = "cadetone_session";
+const CSRF_COOKIE_NAME = "cadetone_csrf";
+const SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
+
+function parseCookies(cookieHeader) {
+  const out = Object.create(null);
+  if (!cookieHeader || typeof cookieHeader !== "string") return out;
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function isSecureRequest(req) {
+  if (isProductionEnv()) return true;
+  if (req && req.secure) return true;
+  const proto = req?.headers?.["x-forwarded-proto"];
+  return typeof proto === "string" && proto.split(",")[0].trim().toLowerCase() === "https";
+}
+
+function createCsrfToken() {
+  return crypto.randomBytes(32).toString("hex");
+}
+
+function serializeCookie(name, value, { httpOnly = false, secure = false, maxAge } = {}) {
+  const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "SameSite=Lax"];
+  if (typeof maxAge === "number") {
+    parts.push(`Max-Age=${maxAge}`);
+    if (maxAge <= 0) {
+      parts.push("Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+  }
+  if (httpOnly) parts.push("HttpOnly");
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function setSessionCookies(req, res, jwtToken, csrfToken) {
+  const secure = isSecureRequest(req);
+  const cookies = [
+    serializeCookie(SESSION_COOKIE_NAME, jwtToken, {
+      httpOnly: true,
+      secure,
+      maxAge: SESSION_MAX_AGE_SECONDS,
+    }),
+    serializeCookie(CSRF_COOKIE_NAME, csrfToken, {
+      httpOnly: false,
+      secure,
+      maxAge: SESSION_MAX_AGE_SECONDS,
+    }),
+  ];
+  res.setHeader("Set-Cookie", cookies);
+}
+
+function clearSessionCookies(req, res) {
+  const secure = isSecureRequest(req);
+  res.setHeader("Set-Cookie", [
+    serializeCookie(SESSION_COOKIE_NAME, "", { httpOnly: true, secure, maxAge: 0 }),
+    serializeCookie(CSRF_COOKIE_NAME, "", { httpOnly: false, secure, maxAge: 0 }),
+  ]);
+}
+
+function verifyCsrfToken(headerValue, cookieValue) {
+  if (
+    typeof headerValue !== "string" ||
+    typeof cookieValue !== "string" ||
+    !headerValue ||
+    !cookieValue
+  ) {
+    return false;
+  }
+  const a = Buffer.from(headerValue);
+  const b = Buffer.from(cookieValue);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 module.exports = {
+  SESSION_COOKIE_NAME,
+  CSRF_COOKIE_NAME,
   hashPassword,
   verifyPassword,
   createVerificationToken,
@@ -168,4 +255,9 @@ module.exports = {
   signAuthToken,
   verifyAuthToken,
   getJwtSecret,
+  parseCookies,
+  createCsrfToken,
+  setSessionCookies,
+  clearSessionCookies,
+  verifyCsrfToken,
 };

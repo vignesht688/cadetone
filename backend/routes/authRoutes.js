@@ -31,6 +31,7 @@ function createAuthRouter(db, options = {}) {
 
   router.post("/register", authLimiter, asyncHandler(controller.registerCadet));
   router.post("/login", loginLimiter, asyncHandler(controller.login));
+  router.post("/logout", authLimiter, asyncHandler(controller.logout));
   router.get("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
   router.post("/verify-email", authLimiter, asyncHandler(controller.verifyEmail));
   router.post("/resend-verification", authLimiter, asyncHandler(controller.resendVerification));

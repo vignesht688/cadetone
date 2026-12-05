@@ -41,6 +41,9 @@ function createRawSqliteDatabase(dbPath) {
   if (!profileCols.some((c) => c.name === "avatar_emoji")) {
     rawDb.exec("ALTER TABLE profiles ADD COLUMN avatar_emoji TEXT NOT NULL DEFAULT '🎖️';");
   }
+  if (!profileCols.some((c) => c.name === "token_version")) {
+    rawDb.exec("ALTER TABLE profiles ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;");
+  }
 
   return rawDb;
 }

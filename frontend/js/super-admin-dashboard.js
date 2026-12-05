@@ -1,15 +1,13 @@
 (() => {
-  const token = window.AuthSession.getToken();
   const user = window.AuthSession.getUser();
-  if (!token || !user || user.role !== "super_admin") {
+  if (!user || user.role !== "super_admin") {
     window.location.href = "../login.html";
     return;
   }
 
   document.getElementById("signedInEmail").textContent = `Signed in as ${user.email}`;
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    window.AuthSession.clear();
-    window.location.href = "../login.html";
+    window.AuthSession.logout("../login.html");
   });
 
   const alertBox = document.getElementById("alertBox");
@@ -19,9 +17,7 @@
   }
 
   async function apiGet(path) {
-    const res = await fetch(`${window.APP_CONFIG.API_BASE_URL}${path}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await window.AuthSession.apiFetch(`${window.APP_CONFIG.API_BASE_URL}${path}`);
     if (res.status === 401 || res.status === 403) {
       window.AuthSession.clear();
       window.location.href = "../login.html";

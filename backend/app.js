@@ -104,7 +104,11 @@ function createApp(db, options = {}) {
     legacyHeaders: false,
     message: { error: "Too many API requests. Please try again later." },
   });
-  app.use("/api", apiLimiter);
+  app.use("/api", apiLimiter, (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
+    return next();
+  });
 
   app.get("/health", (_req, res) => {
     res.status(200).json({
